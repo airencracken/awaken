@@ -18,8 +18,10 @@ import (
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken plan --target /mnt/gentoo [--json | --tui]
+  awaken plan --target /mnt/gentoo --stage3 FILE --sha512 HEX
+  awaken plan --target /mnt/gentoo --stage4 FILE --sha512 HEX
 
-Check a mounted destination.
+Check a mounted destination and optionally inspect one installation or backup archive.
 Read-only preview. No formatting, extraction, package changes, or boot edits.
 Exit 0 for a review, 1 for a blocker or inspection error, 2 for usage.
 `
@@ -38,6 +40,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
 	var o plan.Options
 	fs.StringVar(&o.Target, "target", "", "mounted destination")
+	fs.StringVar(&o.Stage3, "stage3", "", "new installation archive")
+	fs.StringVar(&o.Stage4, "stage4", "", "backup archive")
+	fs.StringVar(&o.SHA512, "sha512", "", "trusted archive checksum")
 	js := fs.Bool("json", false, "emit JSON")
 	ui := fs.Bool("tui", false, "interactive review")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -46,7 +51,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if fs.NArg() != 0 || o.Target == "" || *js && *ui {
+	if fs.NArg() != 0 || o.Target == "" || *js && *ui || o.Stage3 != "" && o.Stage4 != "" || o.SHA512 != "" && o.Stage3 == "" && o.Stage4 == "" {
 		fs.Usage()
 		return 2
 	}
@@ -97,6 +102,23 @@ func render(r plan.Report, page int) string {
 		}
 	}
 	if page == 0 || page == 2 {
+		if s := r.Source; s != nil {
+			fmt.Fprintf(&b, "\n%s  %q\n", s.Kind, s.Path)
+			if s.DigestMatched {
+				fmt.Fprintln(&b, "  SHA-512 matches the supplied digest.")
+			}
+			fmt.Fprintf(&b, "  %d package records  |  %d world entries  |  %.2f GiB in regular files\n", s.Packages, s.World, float64(s.FileBytes)/(1<<30))
+			if s.Profile != "" {
+				fmt.Fprintf(&b, "  Profile %q\n", s.Profile)
+			}
+			for _, path := range s.Separate {
+				fmt.Fprintf(&b, "  No archived contents for %q\n", path)
+			}
+		} else {
+			fmt.Fprintln(&b, "\nDestination check only. No archive reviewed.")
+		}
+	}
+	if page == 0 || page == 3 {
 		for _, level := range []string{"block", "review"} {
 			for _, f := range r.Findings {
 				if f.Severity == level {

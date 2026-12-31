@@ -58,4 +58,9 @@ func TestDestinationPolicy(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
+	r := Report{Target: Target{Mount: &Mount{}, Available: 9}, Source: &Source{Kind: "stage4", DigestMatched: true, FileBytes: 10}}
+	r.compare()
+	if !r.Blocked || r.Findings[0].Code != "capacity" {
+		t.Fatal(r)
+	}
 }

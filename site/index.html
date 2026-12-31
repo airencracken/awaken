@@ -50,7 +50,7 @@
 		</div>
 	</section>
 	<section id="start" class="wrap split">
-		<div><h2>Start with a mount.</h2><p>Build on Linux with Go 1.26 or newer and Make. Choose an already mounted destination. Run the check as a user who can read that directory.</p><p>Awaken is in early development. It cannot partition, format, extract files, or change a boot entry.</p></div>
+		<div><h2>Start with a mount.</h2><p>Build on Linux with Go 1.26 or newer and Make. Choose an already mounted destination. Run the check as a user who can read that directory.</p><p>Add <code>--stage3</code> for a fresh install or <code>--stage4</code> for a backup. Supply the file and a trusted <code>--sha512</code> digest to review the archive. Awaken cannot partition, format, extract files, or change a boot entry.</p></div>
 		<div><pre><code>git clone https://github.com/airencracken/awaken.git
 cd awaken
 make build tui

@@ -24,7 +24,7 @@ type screen struct {
 	page, width, height, offset int
 }
 
-var views = []string{"Summary", "Target", "Next steps"}
+var views = []string{"Summary", "Target", "Archive", "Next steps"}
 
 func (s *screen) Init() tea.Cmd { return nil }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

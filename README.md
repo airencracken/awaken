@@ -1,8 +1,9 @@
 # Awaken
 
 **Bring Gentoo to life.** Awaken is a guided Gentoo installer in early
-development. The first working step is a read-only check of the directory
-you intend to install into. It works from a live system without Python,
+development. Review a mounted destination and optionally inspect a
+stage3 installation archive or a stage4 backup without extracting it.
+It works from a live system without Python,
 Portage, or a running target.
 
 A failed mount can leave a perfectly ordinary empty directory behind.
@@ -34,6 +35,22 @@ existing files, nested mounts, a read-only filesystem, and zero available
 space. Even a fresh filesystem can contain entries such as `lost+found`.
 Inspect them before deciding what to do. Awaken never clears the directory.
 
+## Check an archive
+
+Verify the source and signature separately. Set `expected` to the trusted
+SHA-512 digest of the archive you choose. XZ and Zstandard need trusted
+`xz` and `zstd` programs in PATH. Plain tar, gzip, and bzip2 work out of the box.
+
+```sh
+bin/awaken plan --target /mnt/gentoo --stage3 stage3.tar.xz --sha512 "$expected"
+bin/awaken-tui plan --target /mnt/gentoo --stage4 backup.tar.zst --sha512 "$expected" --tui
+```
+
+A mismatch stops inspection. Omitting the digest lets you inspect a trusted
+archive and leaves the plan blocked. Review the saved profile, package
+records, world selections, and any separate mounts. Allow extra space for
+filesystem overhead and snapshots. The size estimate counts regular files.
+
 ## Read a result
 
 The JSON schema identifier is `awaken.plan/v1`. A completed review includes
@@ -53,8 +70,7 @@ A clean review does not prove that a machine will boot.
 
 ## Where this is going
 
-Plan new stage3 installations and stage4 restores with the same review
-in text, JSON, and the terminal. Use [gentooling](https://github.com/airencracken/gentooling)
+Extend the review to package selection and first-boot readiness. Use [gentooling](https://github.com/airencracken/gentooling)
 for shared checks, [Arise](https://airencracken.github.io/arise/) for packages
 and recovery, and [Maize](https://github.com/airencracken/maize) for the
 kernel, initramfs, and boot rehearsal.

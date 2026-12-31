@@ -52,3 +52,15 @@ func TestCLI(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestArchivePresentation(t *testing.T) {
+	r := plan.Report{Source: &plan.Source{Kind: "stage4", Path: "backup.tar", DigestMatched: true, Packages: 42, World: 3, Profile: "default/linux", Separate: []string{"/home"}}}
+	for _, view := range []int{0, 2} {
+		out := render(r, view)
+		for _, want := range []string{"stage4", "backup.tar", "SHA-512 matches", "42 package records", "3 world entries", "default/linux", "/home"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("missing %q in %s", want, out)
+			}
+		}
+	}
+}
