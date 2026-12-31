@@ -238,7 +238,7 @@ func interactive(ctx context.Context, r plan.Report, out io.Writer) error {
 func interactiveBoot(ctx context.Context, b *bootReview, out io.Writer) error {
 	return runScreen(ctx, &screen{boot: b, ctx: ctx}, out)
 }
-func runScreen(ctx context.Context, s *screen, out io.Writer) error {
+func runScreen(ctx context.Context, s tea.Model, out io.Writer) error {
 	f, ok := out.(*os.File)
 	if !ok || !term.IsTerminal(int(f.Fd())) || !term.IsTerminal(int(os.Stdin.Fd())) {
 		return errors.New("--tui requires an interactive terminal")

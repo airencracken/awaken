@@ -305,7 +305,7 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 	}
 	p.Checklist = append(p.Checklist,
 		"Verify a new "+c.Loader+" entry points to the matching kernel, initramfs, and root. Keep rescue media available.",
-		"Set up a local login, networking, and hostname. Test console login and network access before adding a desktop.")
+		"Verify the hostname, login method, and network settings. Test access before adding a desktop.")
 	check("CONFIG_USER_NS", "review sandbox and container needs before choosing a user namespace policy", "")
 	p.Later = []string{"Keep the working binary kernel and boot entry. Trial custom kernel changes one at a time."}
 	p.kernelTools(crypt, lvm)

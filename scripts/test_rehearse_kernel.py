@@ -319,6 +319,49 @@ esac
 				self.assertEqual("--allow-root-key" in command, package)
 				self.assertEqual(disks[-1].name, "stage4.tar")
 
+	def test_image_profile(self):
+		review = lab["image_profile"]
+		info = dict(mode="custom", filesystem="btrfs", subvolume="@/root", initramfs="maize")
+		base = dict(schema="awaken.machine/v1", user="alex", hostname="kestrel", kernel="custom",
+			filesystem="btrfs", subvolume="@/root", initramfs="maize", storage="plain",
+			loader="grub-efi", network="dhcp", login="nocloud", session="console")
+
+		def read(machine, user=None):
+			args = SimpleNamespace(image=True, user=user, hostname=None, nocloud=False, profile="machine.json",
+				awaken="awaken", package=None, allow_root_key=False, grow_root=True)
+			data = SimpleNamespace(stdout=json.dumps(dict(machine=machine)))
+			with mock.patch.dict(review.__globals__, run=mock.Mock(return_value=data)):
+				review(args, info)
+			return args
+
+		with tempfile.TemporaryDirectory() as tmp:
+			tree = Path(tmp) / "tree"
+			tree.mkdir()
+			disks = [tree.parent / name for name in ("root", "boot", "esp", "archive")]
+			args = read(base)
+			self.assertEqual((args.hostname, args.user, args.nocloud), ("kestrel", "alex", True))
+			command = lab["image_install"](args, tree, disks, FS, "1234-ABCD")
+			self.assertIn("--profile /machine.json --grow-root", command)
+			self.assertNotIn("--hostname", command)
+			self.assertEqual(json.loads((tree / "machine.json").read_text()), base | dict(hostname="awaken-template"))
+			args.stage3 = tree.parent / "source.xz"
+			args.stage3.write_bytes(lzma.compress(b"fixture"))
+			args.sha512 = hashlib.sha512(args.stage3.read_bytes()).hexdigest()
+			prepare = lab["stage3_guest"]
+			with mock.patch.dict(prepare.__globals__, run=mock.Mock()):
+				commands = prepare(tree.parent, args, disks[:3], tree, info, FS, OUTER, "1234-ABCD")
+			check = "awaken guide --profile /machine.json --target /mnt --stage3"
+			self.assertLess(commands.index(check), commands.index("tar -xf"))
+			ssh = read(base | dict(login="ssh"))
+			self.assertFalse(ssh.nocloud)
+			self.assertEqual(ssh.machine["hostname"], "kestrel")
+		for bad in (dict(loader="extlinux"), dict(storage="lvm"), dict(login="console"),
+				dict(network="offline"), dict(initramfs="dracut"), dict(subvolume="@"), dict(kernel="binary")):
+			with self.subTest(bad=bad), self.assertRaises(ValueError):
+				read(base | bad)
+		with self.assertRaises(ValueError):
+			read(base, "override")
+
 	def test_cloud_image_defers_identity(self):
 		with tempfile.TemporaryDirectory() as tmp:
 			d = Path(tmp)
@@ -332,7 +375,8 @@ esac
 			disks = [d / name for name in ("root", "boot", "esp")]
 			prepare = lab["stage3_guest"]
 			with mock.patch.dict(prepare.__globals__, run=mock.Mock()):
-				prepare(d, args, disks, tree, dict(filesystem="ext4"), FS, OUTER, "1234-ABCD")
+				commands = prepare(d, args, disks, tree, dict(filesystem="ext4"), FS, OUTER, "1234-ABCD")
+			self.assertIn("awaken plan --target /mnt", commands)
 			cmd = lab["image_install"](args, tree, disks, FS, "1234-ABCD")
 			subprocess.run(["sh", "-n"], input=cmd, text=True, check=True)
 			subprocess.run(["sh", "-n", tree / "verify.start"], check=True)

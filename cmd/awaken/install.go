@@ -15,7 +15,9 @@ import (
 	"golang.org/x/term"
 )
 
-const guidedHelp = `awaken install --target DIR --from BUNDLE --hostname NAME --user LOGIN
+const guidedHelp = `awaken install --profile FILE --target DIR --from BUNDLE [--authorized-key FILE]
+  [--allow-root-key] [--grow-root] [--apply] [--json | --tui]
+awaken install --target DIR --from BUNDLE --hostname NAME --user LOGIN
   --network offline|dhcp [--console-passwords] [--authorized-key FILE | --nocloud [--grow-root]]
   [--allow-root-key] [--apply] [--json | --tui]
 
@@ -36,6 +38,7 @@ func guided(ctx context.Context, args []string, out, diag io.Writer) int {
 	f.SetOutput(diag)
 	f.Usage = func() { fmt.Fprint(diag, guidedHelp) }
 	var s stage.Settings
+	profile := f.String("profile", "", "machine profile from awaken guide")
 	target := f.String("target", "", "mounted stage3")
 	from := f.String("from", "", "kernel bundle")
 	f.StringVar(&s.Hostname, "hostname", "", "machine name")
@@ -66,12 +69,39 @@ func guided(ctx context.Context, args []string, out, diag io.Writer) int {
 		fmt.Fprintf(diag, "awaken install: %q\n", err.Error())
 		return 1
 	}
+	var machine stage.Profile
+	if *profile != "" {
+		var conflict string
+		f.Visit(func(opt *flag.Flag) {
+			switch opt.Name {
+			case "hostname", "user", "network", "console-passwords", "nocloud":
+				conflict = opt.Name
+			}
+		})
+		if conflict != "" {
+			return fail(fmt.Errorf("--%s comes from --profile. Edit the profile with awaken guide", conflict))
+		}
+		var err error
+		machine, err = stage.ReadProfile(*profile)
+		if err != nil {
+			return fail(err)
+		}
+		s, err = machine.Settings(s.KeyFile, s.AllowRoot, s.GrowRoot)
+		if err != nil {
+			return fail(err)
+		}
+	}
 	if s.Console && *apply && !term.IsTerminal(int(os.Stdin.Fd())) {
 		return fail(errors.New("console passwords require an interactive terminal"))
 	}
 	r, err := stage.Guide(ctx, *from, *target, s, nil, diag)
 	if err != nil {
 		return fail(err)
+	}
+	if *profile != "" {
+		if err := machine.CheckBoot(r.Boot); err != nil {
+			return fail(err)
+		}
 	}
 	if *ui {
 		ok, err := reviewAction(ctx, describeGuided(r), *apply, out)

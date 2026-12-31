@@ -20,6 +20,7 @@ const version = "0.0.1"
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
+  awaken guide [--profile FILE] [--save FILE] [--json | --tui]
   awaken install --help
   awaken cloud seed --help
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
@@ -32,6 +33,7 @@ const usage = `Awaken  |  Bring Gentoo to life
   awaken plan --target /mnt/gentoo --stage3 FILE --sha512 HEX
   awaken plan --target /mnt/gentoo --stage4 FILE --sha512 HEX
 
+Start with guide for a step-by-step OpenRC installation plan.
 Check a mounted destination and optionally inspect one installation or backup archive.
 Plans are read-only. Kernel review can export a new fragment with --output.
 Staging and both install commands write only with --apply. Check each command's --help.
@@ -53,6 +55,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	}
 	if args[0] == "cloud" {
 		return cloud(ctx, args[1:], out, stderr)
+	}
+	if args[0] == "guide" {
+		return guide(ctx, args[1:], os.Stdin, out, stderr)
 	}
 	if args[0] == "install" {
 		return guided(ctx, args[1:], out, stderr)

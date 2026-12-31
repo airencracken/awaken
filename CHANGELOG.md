@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Plan an amd64 OpenRC installation with `awaken guide`. Use text prompts,
+  the optional TUI, or scripted JSON. Follow Handbook links and check the
+  empty root and stage3 before extraction.
+- Reuse a saved machine profile with `awaken install` or the image builder.
+  Check storage and kernel choices against the boot bundle. Supply keys
+  and write approval separately.
+
 - Export standalone QCOW2 disks alongside raw images with `--qcow2`.
   Boot-test ext4, XFS, and single-device Btrfs images, including subvolumes.
   Check SSH access, instance isolation, and optional first-boot expansion

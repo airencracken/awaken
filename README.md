@@ -13,6 +13,65 @@ Extracting a stage there would put the files on the wrong filesystem.
 Awaken compares the open directory with the kernel mount table and checks
 for nested filesystems before you proceed.
 
+## Start a guided installation
+
+On amd64 live media, run `awaken guide` before you partition. It asks about
+the machine, storage, kernel, networking, and first login. Each step links
+to the relevant [Gentoo Handbook](https://wiki.gentoo.org/wiki/Handbook:AMD64)
+chapter. Start with a console and the binary kernel if you want to get to
+a working login before customizing X or building your own kernel.
+
+Build from this checkout and pick either interface.
+
+```sh
+make build tui
+bin/awaken guide --save ./laptop.json
+# Or use the full-screen interview
+bin/awaken-tui guide --tui --save ./laptop.json
+```
+
+Enter accepts a default. In the text interview, use `:back` and `:quit`.
+In the TUI, use j/k or arrows, Left to go back, and Esc to cancel.
+Confirming generates a plan. Only `--save` writes a file. Choose a new
+path outside the target. Keep a copy somewhere persistent if you reboot.
+
+```sh
+bin/awaken guide --profile ./laptop.json
+bin/awaken guide --profile ./laptop.json --edit --save ./revised.json
+bin/awaken guide --profile ./laptop.json --json
+```
+
+The saved `awaken.machine/v1` profile contains your choices. Disk names,
+credentials, root SSH access, partition growth, and permission to write
+stay separate. Use `--batch` for a scripted plan. `--json` skips questions
+and returns an `awaken.guide/v1` report with checks and preview arguments.
+Add `--kernel-config FILE` to check an existing kernel configuration.
+
+1. Identify the disk, prepare storage yourself, and mount only the empty
+   root. Verify the stage3 signature and obtain its trusted SHA-512.
+   Check the mount, filesystem, subvolume, and archive before extraction.
+
+   ```sh
+   bin/awaken guide --profile ./laptop.json --target /mnt/gentoo \
+     --stage3 ./stage3.tar.xz --sha512 "$expected"
+   ```
+
+2. Resolve any blockers. Extract the OpenRC stage3 yourself, mount the
+   boot filesystems, prepare the chroot, and review the package previews.
+   Install the packages and stage the matching kernel bundle using the
+   plan. Replace placeholders with your own paths and device identifiers.
+3. For GRUB UEFI, preview the final configuration from live media. This
+   example assumes a console login and a bundle staged in `./boot-bundle`.
+
+   ```sh
+   bin/awaken install --profile ./laptop.json --target /mnt/gentoo --from ./boot-bundle
+   ```
+
+   For SSH or console plus SSH, also pass `--authorized-key ./login.pub`.
+   Check mounts, login access, and the boot entry before repeating with
+   `--apply`. Console passwords require a terminal. GRUB BIOS and
+   Extlinux need manual setup.
+
 ## Plan a first boot
 
 Start before partitioning. Choose an amd64 OpenRC system that can boot to
@@ -485,6 +544,20 @@ python3 scripts/rehearse-kernel.py --bundle ./cloud-boot --awaken ./bin/awaken \
   --nocloud --grow-root &&
 (cd ./fleet && sha512sum -c SHA512SUMS)
 ```
+
+To reuse a guide profile with the ext4 bundle above, create one with
+matching kernel and filesystem choices.
+
+```sh
+bin/awaken guide --batch --hostname kestrel --user alex --storage plain \
+  --fs ext4 --kernel custom --login nocloud --save ./server.json
+```
+
+In the image command, replace `--user alex --hostname kestrel` and
+`--nocloud` with `--profile ./server.json`. Keep `--authorized-key` for
+the seed. Image profiles require plain storage, GRUB UEFI, and DHCP.
+For an on-premises image with a fixed hostname and key, select `--login ssh`
+and omit `--grow-root`. Plan separate administrator access for either option.
 
 Use `--kvm` for trusted inputs on an amd64 host with working KVM. The
 default uses software emulation. The builder boots a disposable copy

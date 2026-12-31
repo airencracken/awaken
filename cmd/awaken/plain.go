@@ -22,3 +22,7 @@ func interactiveBoot(context.Context, *bootReview, io.Writer) error {
 func reviewAction(context.Context, string, bool, io.Writer) (bool, error) {
 	return false, errors.New("build with make tui for interactive review")
 }
+
+func interactiveGuide(context.Context, *interview, io.Writer) (bool, error) {
+	return false, errors.New("use awaken guide without --tui or build with make tui")
+}

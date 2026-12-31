@@ -397,12 +397,13 @@ fi
 sync
 /sbin/reboot -f
 """)
+	review = "awaken guide --profile /machine.json" if getattr(args, "machine", None) else "awaken plan"
 	finish = "true" if args.image else "cp /fstab /mnt/etc/fstab && cp /verify.start /mnt/etc/local.d/awaken.start"
 	return f"""mkdir /media &&
 	mount -t ext4 -o ro {drive} /media &&
 	{{ [ ! -d /mnt/lost+found ] || rmdir /mnt/lost+found; }} &&
 	echo STAGE3-CHECK &&
-	awaken plan --target /mnt --stage3 /media/stage3.tar --sha512 {digest} --json &&
+	{review} --target /mnt --stage3 /media/stage3.tar --sha512 {digest} --json &&
 	echo STAGE3-EXTRACT &&
 	tar -xf /media/stage3.tar --numeric-owner -C /mnt &&
 	{provision} &&
@@ -428,6 +429,30 @@ def login_key(path):
 	raise ValueError("supply one plain Ed25519 public key")
 
 
+def image_profile(args, info):
+	"""Use the same validated choices on the host and in the installer."""
+	if not args.image or args.user is not None or args.hostname is not None or args.nocloud:
+		raise ValueError("--profile requires --image and supplies --user, --hostname, and --nocloud")
+	try:
+		report = run(args.awaken, "guide", "--profile", args.profile, "--json", stdout=subprocess.PIPE)
+	except subprocess.CalledProcessError as error:
+		raise ValueError("awaken guide could not review the machine profile") from error
+	machine = json.loads(report.stdout)["machine"]
+	if machine["login"] not in ("ssh", "nocloud") or machine["network"] != "dhcp":
+		raise ValueError("image profiles require DHCP and ssh or nocloud login")
+	if machine["storage"] != "plain" or machine["loader"] != "grub-efi":
+		raise ValueError("image profiles require plain storage and GRUB UEFI")
+	if (machine["filesystem"] != info["filesystem"] or machine.get("subvolume", "") != info.get("subvolume", "")
+			or machine["kernel"] != info["mode"] or machine["initramfs"] != info["initramfs"]):
+		raise ValueError("the machine profile and boot bundle disagree on the root or kernel")
+	args.user, args.hostname = machine["user"], machine["hostname"]
+	args.nocloud = machine["login"] == "nocloud"
+	if args.nocloud:
+		# The real hostname belongs only on the detachable seed.
+		machine["hostname"] = "awaken-template"
+	args.machine = machine
+
+
 def image_settings(args, info):
 	if not args.stage3 or not args.user or not args.hostname or not args.authorized_key:
 		raise ValueError("--image needs --stage3, --hostname, --user, and --authorized-key")
@@ -451,14 +476,18 @@ def image_install(args, tree, disks, boot_id, esp_id):
 	disks.append(tree.parent / "stage4.tar")
 	with disks[-1].open("xb") as dst:
 		dst.truncate(3 << 30)
-	cmd = f"awaken install --target /mnt --from /bundle --user {args.user} --network dhcp"
-	if args.nocloud:
-		cmd += " --hostname awaken-template --nocloud"
-		if args.grow_root:
-			cmd += " --grow-root"
+	cmd = "awaken install --target /mnt --from /bundle"
+	if getattr(args, "machine", None):
+		(tree / "machine.json").write_text(json.dumps(args.machine))
+		cmd += " --profile /machine.json"
 	else:
+		cmd += f" --user {args.user} --network dhcp"
+		cmd += " --hostname awaken-template --nocloud" if args.nocloud else f" --hostname {args.hostname}"
+	if args.grow_root:
+		cmd += " --grow-root"
+	if not args.nocloud:
 		(tree / "login.pub").write_bytes(args.login_key)
-		cmd += f" --hostname {args.hostname} --authorized-key /login.pub"
+		cmd += " --authorized-key /login.pub"
 	if args.allow_root_key:
 		cmd += " --allow-root-key"
 	return f"""ln -s /dev/vdb /dev/disk/by-uuid/{boot_id} &&
@@ -643,6 +672,7 @@ def main():
 	parser.add_argument("--xfs-growfs", type=lambda s: Path(s).resolve(strict=True),
 		help="trusted static xfs_growfs to include for first-boot growth")
 	parser.add_argument("--image", type=Path, help="export a new GPT image and pre-boot stage4 directory")
+	parser.add_argument("--profile", type=Path, help="machine profile from awaken guide for SSH or NoCloud images")
 	parser.add_argument("--user", help="new wheel account for the image")
 	parser.add_argument("--hostname", help="lowercase hostname for the image")
 	parser.add_argument("--authorized-key", type=Path, help="one Ed25519 public key for SSH with DHCP")
@@ -656,8 +686,6 @@ def main():
 	args = parser.parse_args()
 	if args.qcow2 and (not args.image or not shutil.which("qemu-img")):
 		parser.error("--qcow2 requires --image and qemu-img")
-	if args.grow_root and not args.nocloud:
-		parser.error("--grow-root requires --nocloud")
 	if args.nocloud and not args.image:
 		parser.error("--nocloud requires --image")
 	if (args.stage3 is None) != (args.sha512 is None):
@@ -667,6 +695,10 @@ def main():
 		parser.error("use --arise, --repository, --binpkgs and --package together with --stage3")
 	info = json.loads((args.bundle / "awaken.json").read_text())
 	try:
+		if args.profile:
+			image_profile(args, info)
+		if args.grow_root and not args.nocloud:
+			parser.error("--grow-root requires --nocloud")
 		if args.image:
 			image_settings(args, info)
 		elif any((args.user, args.hostname, args.authorized_key, args.allow_root_key)):
