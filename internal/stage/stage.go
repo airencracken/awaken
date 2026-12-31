@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/airencracken/awaken/internal/plan"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,6 +35,7 @@ type Input struct {
 }
 
 type Report struct {
+	Initramfs string   `json:"initramfs"`
 	Inputs    []Input  `json:"inputs"`
 	Require   []string `json:"require_built_in,omitempty"`
 	Serial    bool     `json:"serial"`
@@ -82,20 +84,43 @@ func Preview(o Options) (Report, error) {
 	}
 	if o.BinaryRoot != "" {
 		r.Mode = "binary"
+	}
+	generator, err := plan.Initramfs(r.Mode, o.Initramfs)
+	if err != nil {
+		return r, err
+	}
+	r.Initramfs = generator
+	if generator != "maize" && (!strings.HasPrefix(o.Device, "UUID=") || o.LUKSUUID != "" && !uuid.MatchString(o.LUKSUUID)) {
+		return r, errors.New("dracut needs --device UUID=FILESYSTEM_UUID and a valid --luks-uuid if encrypted")
+	}
+	if o.BinaryRoot != "" {
 		r.Release = o.Release
-		if !releaseName.MatchString(o.Release) || !strings.HasPrefix(o.Device, "UUID=") || !uuid.MatchString(strings.TrimPrefix(o.Device, "UUID=")) || o.LUKSUUID != "" && !uuid.MatchString(o.LUKSUUID) {
-			return r, errors.New("binary mode needs --release, --device UUID=FILESYSTEM_UUID, and a valid --luks-uuid if encrypted")
+		if !releaseName.MatchString(o.Release) {
+			return r, errors.New("binary mode needs a valid --release")
 		}
 		if o.Tree != "" || o.Config != "" || o.Fragment != "" || o.BusyBox != "" || o.LVM != "" || o.Cryptsetup != "" || len(o.Require) > 0 {
 			return r, errors.New("binary mode uses the installed config, modules, and dracut image. Omit source and Maize options")
 		}
 		r.Steps = []string{"Copy the distribution kernel, configuration, and matching installed modules", "Reuse the matching dracut image. Verify its drivers and root settings before booting"}
 	} else {
-		if o.Release != "" || o.LUKSUUID != "" || o.Tree == "" || o.Config == "" || o.BusyBox == "" || (o.LV == "") != (o.LVM == "") || o.Jobs < 1 || o.Jobs > 1024 {
-			return r, errors.New("custom mode needs --kernel-tree, --config, --busybox, 1 to 1024 jobs, and paired --lvm and --lv when using LVM")
+		if o.Release != "" || o.Tree == "" || o.Config == "" || o.Jobs < 1 || o.Jobs > 1024 {
+			return r, errors.New("custom mode needs --kernel-tree, --config and 1 to 1024 jobs. Omit --release")
 		}
 		r.Require, r.Jobs = o.Require, o.Jobs
-		r.Steps = []string{"Resolve the seed and optional fragment in a private build directory", "Check early boot requirements with Maize before compiling", "Build bzImage and configured modules, install modules and run depmod in staging", "Generate a Maize initramfs with built-in early drivers"}
+		r.Steps = []string{"Resolve the seed and optional fragment in a private build directory"}
+		const compile = "Build bzImage and configured modules, install modules and run depmod in staging"
+		switch r.Initramfs {
+		case "maize":
+			if o.LUKSUUID != "" || o.BusyBox == "" || (o.LV == "") != (o.LVM == "") {
+				return r, errors.New("Maize needs --busybox and paired --lvm and --lv for LVM. Use --cryptsetup for LUKS")
+			}
+			r.Steps = append(r.Steps, "Check early boot requirements with Maize before compiling", compile, "Generate a Maize initramfs with built-in early drivers")
+		case "dracut":
+			if o.BusyBox != "" || o.LVM != "" || o.Cryptsetup != "" {
+				return r, errors.New("dracut uses tools from the build environment. Omit --busybox, --lvm and --cryptsetup")
+			}
+			r.Steps = append(r.Steps, "Check dracut and kernel support for the selected root", compile, "Generate a generic dracut image for the staged release. Inspect early drivers and firmware")
+		}
 	}
 	r.Steps = append(r.Steps, "Build standalone x86_64 GRUB for the UEFI fallback path", "Publish a new boot tree without changing firmware or mounted boot files")
 	return r, nil
@@ -141,6 +166,16 @@ func stage(ctx context.Context, o Options, log io.Writer, run runner) (Report, e
 	var entry string
 	if r.Mode == "custom" {
 		r.Release, err = build(ctx, o, dir, root, log, run, func(config string) error {
+			if r.Initramfs == "dracut" {
+				v, e := resolved(dir, nil)
+				if e != nil {
+					return e
+				}
+				if _, e = dracutOptions(o, v); e != nil {
+					return e
+				}
+				return run(ctx, dir, log, "dracut", "--version")
+			}
 			_, e := maize(ctx, o, dir, boot, config, false, run)
 			return e
 		})
@@ -154,7 +189,11 @@ func stage(ctx context.Context, o Options, log io.Writer, run runner) (Report, e
 		if err = copyFile(filepath.Join(dir, ".config"), cfg); err != nil {
 			return r, err
 		}
-		entry, err = maize(ctx, o, dir, boot, cfg, true, run)
+		if r.Initramfs == "dracut" {
+			entry, err = dracut(ctx, o, dir, root, boot, r.Release, log, run)
+		} else {
+			entry, err = maize(ctx, o, dir, boot, cfg, true, run)
+		}
 	} else {
 		entry, err = distribution(ctx, o, root, boot)
 	}

@@ -141,16 +141,40 @@ CONFIG_CRYPTO_XTS=m
 				}
 				c.Kernel = "custom"
 				p, err := FirstBootPlan(c, k)
-				if err != nil || !slices.Equal(b.Preview, p.Preview) || !slices.Equal(b.Checks, p.Checks) || !slices.Equal(b.Layers, p.Layers) || b.Blocked != p.Blocked || !slices.Equal(p.Kernel, preview("sys-kernel/gentoo-sources")) || strings.Contains(strings.Join(p.Use, " "), "gentoo-kernel-bin") {
+				if err != nil || p.Choices.Initramfs != "maize" || b.Choices.Initramfs != "reuse" ||
+					!slices.Equal(b.Preview, append(slices.Clone(p.Preview), "sys-kernel/installkernel[dracut]")) ||
+					!slices.Equal(b.Layers, p.Layers) || !slices.Equal(p.Kernel, preview("sys-kernel/gentoo-sources")) ||
+					strings.Contains(strings.Join(p.Use, " "), "gentoo-kernel-bin") {
 					t.Fatal(p, err)
+				}
+				if len(b.Checks) != len(p.Checks) || p.Blocked != (b.Blocked || fs == "ext4") {
+					t.Fatal(b.Checks, p.Checks)
+				}
+				for i, check := range b.Checks {
+					if check.Status == "check-initramfs" {
+						got := p.Checks[i]
+						if got.Symbol != check.Symbol || got.Value != "m" || got.Status != "block" || !strings.Contains(got.Reason, "Maize") {
+							t.Fatal(got)
+						}
+					} else if check != p.Checks[i] {
+						t.Fatal(check, p.Checks[i])
+					}
+				}
+				c.Initramfs = "dracut"
+				d, err := FirstBootPlan(c, k)
+				if err != nil || !slices.Equal(b.Checks, d.Checks) || b.Blocked != d.Blocked {
+					t.Fatal(d, err)
 				}
 				if !slices.Equal(p.Tools.Watch, []string{"awaken", "kernel", "watch", "--kernel-tree", c.Tree, "--reference-modules", c.ReferenceModules}) ||
 					!slices.Equal(p.Tools.Trim, []string{"awaken", "kernel", "--kernel-tree", c.Tree, "--config", k.path, "--unobserved", "--watch-log", c.WatchLog}) {
 					t.Fatal(p.Tools)
 				}
 				edit := []string{"awaken", "kernel", "--kernel-tree", c.Tree, "--config", k.path, "--live", "--output", c.Fragment}
+				if fs == "ext4" {
+					edit = append(edit, "--set", "CONFIG_EXT4_FS=y")
+				}
 				if strings.Contains(storage, "luks") {
-					edit = append(edit, "--set", "CONFIG_DM_CRYPT=y")
+					edit = append(edit, "--set", "CONFIG_DM_CRYPT=y", "--set", "CONFIG_CRYPTO_XTS=y")
 				}
 				if fs == "xfs" {
 					edit = append(edit, "--set", "CONFIG_XFS_FS=y")
@@ -218,6 +242,25 @@ func TestBootDeploymentTemplates(t *testing.T) {
 				if !slices.Contains(p.Tools.Install, "--target") || slices.Contains(p.Tools.Install, "--apply") {
 					t.Fatal(p.Tools)
 				}
+			}
+		}
+	}
+}
+
+func TestDracutPlan(t *testing.T) {
+	for _, storage := range Storage {
+		c := Choices{Kernel: "custom", Initramfs: "dracut", Storage: storage, FS: "btrfs", Loader: "grub-efi", Session: "console", Tree: "/src", Fragment: "/edits"}
+		p, err := FirstBootPlan(c, KernelConfig{path: "/full"})
+		if err != nil || !slices.Contains(p.Preview, "sys-kernel/dracut") || !p.ReadOnly {
+			t.Fatal(p, err)
+		}
+		for flag, want := range map[string]bool{
+			"--initramfs": true, "dracut": true, "UUID=FILESYSTEM_UUID": true, "--luks-uuid": strings.Contains(storage, "luks"),
+			"--lv": strings.Contains(storage, "lvm"), "--lvm": false, "--busybox": false, "--cryptsetup": false,
+			"/full": true, "/edits": true, "/src": true, "--apply": false,
+		} {
+			if slices.Contains(p.Tools.Stage, flag) != want {
+				t.Fatal(flag, p.Tools.Stage)
 			}
 		}
 	}

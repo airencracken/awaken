@@ -21,6 +21,7 @@ const bootUsage = `awaken first-boot [--json | --tui]
   --loader grub-efi | grub-bios | extlinux
   --session console | x-elogind | x-no-elogind
   --kernel binary | custom
+  --initramfs maize | dracut    custom builds default to Maize. Binary kernels reuse their image.
   --kernel-config FILE   check a plain or gzip amd64 config, including /proc/config.gz
   --kernel-tree DIR      source tree for Maize review (default /usr/src/linux)
   --reference-modules DIR  consult another kernel for missing driver aliases
@@ -48,6 +49,7 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fs.StringVar(&c.FS, "fs", plan.Filesystems[0], "root filesystem")
 	fs.StringVar(&c.Loader, "loader", plan.Loaders[0], "bootloader")
 	fs.StringVar(&c.Session, "session", plan.Sessions[0], "session after first login")
+	fs.StringVar(&c.Initramfs, "initramfs", "", "custom kernel initramfs generator")
 	fs.StringVar(&c.Kernel, "kernel", plan.Kernels[0], "kernel strategy")
 	fs.StringVar(&c.Tree, "kernel-tree", "", "kernel sources")
 	fs.StringVar(&c.ReferenceModules, "reference-modules", "", "broader kernel module directory")
@@ -164,6 +166,14 @@ func renderBoot(p plan.FirstBoot, page int) string {
 	}
 	if page == 0 || page == 3 {
 		fmt.Fprintf(&b, "\nKernel and initramfs  |  %s\n", p.Choices.Kernel)
+		switch p.Choices.Initramfs {
+		case "dracut":
+			fmt.Fprintln(&b, "  dracut builds a generic image. Use the filesystem UUID for root and a separate LUKS UUID if encrypted.")
+		case "maize":
+			fmt.Fprintln(&b, "  Maize uses static tools. Build early drivers into the kernel.")
+		default:
+			fmt.Fprintln(&b, "  Reuse the installed initramfs supplied with the distribution kernel.")
+		}
 		fmt.Fprintln(&b, "  Watch this machine for devices and missing drivers.")
 		fmt.Fprintln(&b, "  "+command(p.Tools.Watch))
 		if p.Choices.Kernel == "custom" {

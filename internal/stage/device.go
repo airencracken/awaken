@@ -50,7 +50,7 @@ func verifyRoot(m plan.Mount, b manifest) error {
 			return errors.New("mounted root does not match the selected logical volume")
 		}
 	}
-	if b.Mode == "binary" && b.Encrypted {
+	if b.Initramfs != "maize" && b.Encrypted {
 		if actual != want || !uuid.MatchString(b.LUKSUUID) {
 			return errors.New("check the root and LUKS UUIDs")
 		}
@@ -59,7 +59,7 @@ func verifyRoot(m plan.Mount, b manifest) error {
 			return err
 		}
 	}
-	layered := b.Encrypted || b.Mode == "custom" && b.LV != ""
+	layered := b.Encrypted || b.Initramfs == "maize" && b.LV != ""
 	if !layered && actual == want {
 		return nil
 	}

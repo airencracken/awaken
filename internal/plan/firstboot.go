@@ -15,6 +15,7 @@ import (
 )
 
 type Choices struct {
+	Initramfs        string `json:"initramfs"`
 	Fragment         string `json:"fragment,omitempty"`
 	Kernel           string `json:"kernel"`
 	Tree             string `json:"kernel_tree,omitempty"`
@@ -34,6 +35,25 @@ var (
 	Sessions    = []string{"console", "x-elogind", "x-no-elogind"}
 )
 
+// Initramfs chooses the default for each kernel type and rejects requests
+// that would imply silently replacing a distribution-provided image.
+func Initramfs(kernel, selection string) (string, error) {
+	if kernel == "binary" {
+		if selection != "" && selection != "reuse" {
+			return "", fmt.Errorf("binary kernels reuse their supplied initramfs. Choose --kernel custom to generate one")
+		}
+		return "reuse", nil
+	}
+	switch selection {
+	case "", "maize":
+		return "maize", nil
+	case "dracut":
+		return "dracut", nil
+	default:
+		return "", fmt.Errorf("choose --initramfs maize or dracut for a custom kernel")
+	}
+}
+
 func (c Choices) Validate() error {
 	for _, path := range []string{c.Tree, c.WatchLog, c.ReferenceModules, c.Fragment} {
 		if strings.IndexFunc(path, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
@@ -51,7 +71,8 @@ func (c Choices) Validate() error {
 			return fmt.Errorf("--%s expects %s", option.name, strings.Join(option.allowed, " or "))
 		}
 	}
-	return nil
+	_, err := Initramfs(c.Kernel, c.Initramfs)
+	return err
 }
 
 type FirstBoot struct {
@@ -171,12 +192,14 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 	if err := c.Validate(); err != nil {
 		return FirstBoot{}, err
 	}
+	c.Initramfs, _ = Initramfs(c.Kernel, c.Initramfs) // Validated above.
 	p := FirstBoot{Schema: "awaken.first-boot/v1", ReadOnly: true, Baseline: "amd64 OpenRC stage3", Choices: c,
 		Config: k.path, Layers: []string{"GPT data partition"}, Firmware: preview("sys-kernel/linux-firmware")}
 	crypt := c.Storage == "luks" || c.Storage == "luks-lvm"
 	lvm := c.Storage == "lvm" || c.Storage == "luks-lvm"
 	// A driver for a separate boot partition can load from the real
 	// root. Drivers needed to mount root must be in the early image.
+	const early, late = "check-initramfs", "check-module"
 	check := func(symbol, reason, modular string) {
 		if k.values == nil {
 			return
@@ -191,6 +214,9 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 			status = "built-in"
 		case symbol == "CONFIG_USER_NS":
 			status = "review"
+		case value == "m" && modular == early && c.Initramfs == "maize":
+			reason += ". Build in for Maize or choose dracut and check the image"
+			p.Blocked = true
 		case value == "m" && modular != "":
 			status = modular
 		default:
@@ -198,7 +224,6 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		}
 		p.Checks = append(p.Checks, KernelCheck{symbol, value, status, reason})
 	}
-	const early, late = "check-initramfs", "check-module"
 	check("CONFIG_X86_64", "amd64 kernel", "")
 	check("CONFIG_BLK_DEV_INITRD", "load the initramfs", "")
 	check("CONFIG_EFI_PARTITION", "read GPT partitions", "")
@@ -250,9 +275,13 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		p.Preview = append(p.Preview, map[string]string{"xfs": "sys-fs/xfsprogs", "btrfs": "sys-fs/btrfs-progs"}[c.FS])
 		check("CONFIG_"+strings.ToUpper(c.FS)+"_FS", "mount root", early)
 	}
-	p.Use = append(p.Use, "sys-kernel/installkernel dracut -ugrd")
-	p.Preview = append(p.Preview, "sys-kernel/installkernel[dracut]")
+	if c.Initramfs == "dracut" {
+		p.Preview = append(p.Preview, "sys-kernel/dracut")
+		p.Checklist = append(p.Checklist, "Run staging where dracut and the requested storage tools are installed. Check the image with lsinitrd.")
+	}
 	if c.Kernel == "binary" {
+		p.Use = append(p.Use, "sys-kernel/installkernel dracut -ugrd")
+		p.Preview = append(p.Preview, "sys-kernel/installkernel[dracut]")
 		p.Use = append(p.Use, "sys-kernel/gentoo-kernel-bin initramfs -generic-uki")
 		p.Kernel = preview("sys-kernel/gentoo-kernel-bin[initramfs]")
 	} else {

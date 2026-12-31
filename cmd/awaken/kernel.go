@@ -27,8 +27,8 @@ awaken kernel watch [--once] [--unbound] [--json | --tui]
   Watch PCI and USB devices on this machine. Use --reference-modules DIR
   for another kernel's aliases. Save --json output for --watch-log.
 
-Review, watch, and custom builds require maize on PATH. For interactive
-review or watch, use a TUI build of maize.
+Custom kernels use Maize by default. Choose --initramfs dracut to use dracut.
+Review and watch require maize on PATH. For interactive use, build it with TUI.
 Options pass through to maize review --evidence or maize watch.
 Stage and install require --apply to write. Review only exports new fragments.
 `

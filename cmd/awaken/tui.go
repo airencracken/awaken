@@ -21,6 +21,7 @@ import (
 )
 
 type screen struct {
+	customInitramfs             string
 	action                      string
 	applying, approved          bool
 	ctx                         context.Context
@@ -54,7 +55,20 @@ func (s *screen) cycle(key string) {
 	case "b":
 		c.Loader = next(c.Loader, plan.Loaders)
 	case "c":
+		if c.Kernel == "custom" {
+			s.customInitramfs = c.Initramfs
+		}
 		c.Kernel = next(c.Kernel, plan.Kernels)
+		c.Initramfs = ""
+		if c.Kernel == "custom" {
+			c.Initramfs = s.customInitramfs
+		}
+	case "d":
+		if c.Kernel != "custom" {
+			s.notice = "Binary kernels reuse their image. Press c to choose a custom kernel."
+			return
+		}
+		c.Initramfs = next(c.Initramfs, []string{"maize", "dracut"})
 	case "x":
 		c.Session = next(c.Session, plan.Sessions)
 	}
@@ -64,7 +78,7 @@ func (s *screen) cycle(key string) {
 	}
 	s.boot.FirstBoot = p
 	s.offset = 0
-	if key == "c" {
+	if key == "c" || key == "d" {
 		s.page = 3
 	} else if key == "x" {
 		s.page = 4
@@ -119,7 +133,7 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			s.page, s.offset = (s.page+1)%len(s.tabs()), 0
 		case "shift+tab", "left", "h":
 			s.page, s.offset = (s.page+len(s.tabs())-1)%len(s.tabs()), 0
-		case "s", "f", "b", "x", "c":
+		case "s", "f", "b", "x", "c", "d":
 			if s.boot != nil {
 				s.cycle(m.String())
 			}
@@ -183,7 +197,7 @@ func (s *screen) View() tea.View {
 	if s.boot != nil && s.page == 3 {
 		hint = "c kernel  w watch  e evidence  Tab views  j/k  q quit"
 		if s.boot.Choices.Kernel == "custom" {
-			hint = "c kernel  w watch  e evidence  i unobserved  v edit  Tab  j/k  q quit"
+			hint = "c kernel  d initramfs  w watch  e evidence  i unobserved  v edit  Tab  q quit"
 		}
 	}
 	if s.confirm {
@@ -209,7 +223,7 @@ func (s *screen) View() tea.View {
 	}
 	if s.boot != nil {
 		c := s.boot.Choices
-		body = append(body, clip("  "+accent.Render(strings.Join([]string{c.Kernel, c.Storage, c.FS, c.Loader, c.Session}, "  |  "))))
+		body = append(body, clip("  "+accent.Render(strings.Join([]string{c.Kernel, c.Initramfs, c.Storage, c.FS, c.Loader, c.Session}, "  |  "))))
 	} else {
 		body = append(body, "")
 	}

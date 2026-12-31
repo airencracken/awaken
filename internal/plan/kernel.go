@@ -43,7 +43,7 @@ func (p *FirstBoot) kernelTools(crypt, lvm bool) {
 		// Suggest fixes only for explicit, required settings. Unknown options
 		// may not even exist in the chosen Kconfig. Leave policy to the user.
 		for _, check := range p.Checks {
-			if check.Status == "block" && check.Value == "n" {
+			if check.Status == "block" && (check.Value == "n" || check.Value == "m") {
 				t.Edit = append(t.Edit, "--set", check.Symbol+"=y")
 			}
 		}
@@ -55,22 +55,29 @@ func (p *FirstBoot) kernelTools(crypt, lvm bool) {
 			if config == "" {
 				config = "FULL_CONFIG"
 			}
-			device := "UUID=FILESYSTEM_UUID"
-			if crypt {
-				device = "UUID=LUKS_UUID"
-				t.Stage = append(t.Stage, "--cryptsetup", "STATIC_CRYPTSETUP")
-			} else if lvm {
-				device = "/dev/PV_PARTITION"
+			t.Stage = append(t.Stage, "--initramfs", c.Initramfs, "--kernel-tree", tree, "--config", config, "--require-built-in", "EFI_PARTITION")
+			if c.Initramfs == "maize" {
+				t.Stage = append(t.Stage, "--busybox", "STATIC_BUSYBOX")
+				device := "UUID=FILESYSTEM_UUID"
+				if crypt {
+					device = "UUID=LUKS_UUID"
+					t.Stage = append(t.Stage, "--cryptsetup", "STATIC_CRYPTSETUP")
+				} else if lvm {
+					device = "/dev/PV_PARTITION"
+				}
+				if lvm {
+					t.Stage = append(t.Stage, "--lvm", "STATIC_LVM")
+				}
+				t.Stage = append(t.Stage, "--device", device)
 			}
-			if lvm {
-				t.Stage = append(t.Stage, "--lvm", "STATIC_LVM")
-			}
-			t.Stage = append(t.Stage, "--device", device, "--kernel-tree", tree, "--config", config, "--busybox", "STATIC_BUSYBOX", "--require-built-in", "EFI_PARTITION")
 			if c.Fragment != "" {
 				t.Stage = append(t.Stage, "--fragment", c.Fragment)
 			}
 		} else {
-			t.Stage = append(t.Stage, "--binary-root", "/mnt/gentoo", "--release", "RELEASE", "--device", "UUID=FILESYSTEM_UUID")
+			t.Stage = append(t.Stage, "--binary-root", "/mnt/gentoo", "--release", "RELEASE")
+		}
+		if c.Initramfs != "maize" {
+			t.Stage = append(t.Stage, "--device", "UUID=FILESYSTEM_UUID")
 			if crypt {
 				t.Stage = append(t.Stage, "--luks-uuid", "LUKS_UUID")
 			}

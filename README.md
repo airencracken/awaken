@@ -33,7 +33,8 @@ LVM volume inside LUKS2. Confirm the disk, firmware mode, and Secure
 Boot policy separately. Awaken makes no device selection.
 
 Press **s** for storage, **f** for filesystem, **b** for bootloader,
-**c** to switch kernels, and **x** for the later session. Tab through the views and scroll with j/k.
+**c** to switch kernels, **d** to switch between Maize and dracut for a
+custom kernel, and **x** for the later session. Tab through the views and scroll with j/k.
 Press q to print the selected plan for copying. Use `first-boot --help`
 for the same choices on the command line.
 
@@ -85,15 +86,16 @@ tree. Press **q** in Maize to return to your plan. These views require a
 TUI-enabled Maize on PATH with support for the selected command.
 
 The editor proposes built-in support for required boot options explicitly
-disabled in the supplied config. It leaves unknown settings, modular
-drivers, and user namespace policy for review. Without a config, the planner
+disabled in the supplied config. With Maize it also proposes building in
+early drivers that are currently modules. With dracut, check those modules
+in the generated image. Review unknown settings and user namespace policy separately. Without a config, the planner
 leaves checks open and Maize discovers a local baseline. Press **p** in
 the editor to see pending edits, **v** to inspect effects, and **w** to
 save a new fragment when you supplied `--fragment`. No existing file is
 replaced. Pass the new fragment and the original config to `kernel stage`.
 Check the resulting `boot/config-RELEASE` before installation.
 
-JSON includes `choices.kernel` and `kernel_tools` with argument arrays for
+JSON includes `choices.kernel`, `choices.initramfs`, and `kernel_tools` with argument arrays for
 watch and review. Custom plans add `unobserved_argv` and `edit_argv`.
 The planner prints these commands without executing them. Running
 `edit_argv` separately executes kernel build tools and writes a fragment
@@ -126,7 +128,7 @@ This copies `boot/vmlinuz-RELEASE`, `boot/config-RELEASE`,
 dracut image for drivers, firmware, and unlock tools. For LUKS add
 `--luks-uuid "$luks_uuid"`. For LVM add `--lv vg0/root`.
 
-**Custom kernel.** Use a clean source tree, a full seed config, the kernel
+**Custom kernel with Maize (default).** Use a clean source tree, a full seed config, the kernel
 build dependencies, `depmod`, Maize with `boot` support, and a static BusyBox.
 Here the NVMe driver must be built in. Adjust the drivers to your hardware.
 
@@ -143,10 +145,30 @@ drivers before compilation. Awaken builds the kernel and configured modules,
 indexes them, and asks Maize for an initramfs. Include all early drivers in
 the kernel. Check any early firmware requirements separately.
 
-For custom encrypted root, use the **outer** LUKS UUID for `--device` and
+For Maize with encrypted root, use the **outer** LUKS UUID for `--device` and
 add `--cryptsetup ./cryptsetup`. For LVM add `--lvm ./lvm --lv vg0/root`.
 For unencrypted LVM use the PV partition device. Supply static tools.
-Both routes accept `--fs btrfs --subvol @` for a root subvolume named `@`.
+
+**Custom kernel with dracut.** Install dracut and any required storage tools
+in the build environment. The generator uses the staged kernel release and
+modules. You can build without Maize or a static BusyBox. Use the UUID of
+the **inner filesystem** for root.
+
+```sh
+awaken first-boot --kernel custom --initramfs dracut --storage plain --fs xfs
+awaken kernel stage --kernel-tree /usr/src/linux --config ./working.config \
+  --initramfs dracut --jobs 4 --require-built-in EFI_PARTITION \
+  --fs xfs --device "UUID=$root_uuid" --output ./custom-boot
+```
+
+For encrypted storage add `--luks-uuid "$luks_uuid"`. For LVM add
+`--lv vg0/root`. Awaken requests a generic image with host-only settings
+disabled and an empty local configuration. After staging with `--apply`,
+run `lsinitrd ./custom-boot/boot/awaken-*/initramfs` to review the
+controller drivers, firmware, and unlock tools. Check dracut diagnostics
+even if it exits successfully.
+
+All three routes accept `--fs btrfs --subvol @` for a root subvolume named `@`.
 
 ### Install on a mounted target
 
@@ -173,7 +195,8 @@ JSON uses `awaken.kernel-stage/v1`, `awaken.kernel-install/v1`, and
 
 ### Rehearse in QEMU
 
-Use a small test bundle built with `--serial --fs ext4 --device /dev/vda`
+Use a small test bundle built with `--serial --fs ext4`, a root device
+of `/dev/vda` (Maize) or `UUID=FILESYSTEM_UUID` (dracut),
 and built-in virtio PCI and block, ext4, VFAT, serial console, and devtmpfs
 support. With static Awaken and BusyBox, QEMU, combined OVMF firmware, cpio,
 mke2fs, and mkfs.fat available, run as an ordinary user.

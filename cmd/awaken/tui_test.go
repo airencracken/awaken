@@ -101,3 +101,33 @@ func TestDeploymentConfirmation(t *testing.T) {
 		}
 	}
 }
+
+func TestInitramfsChoice(t *testing.T) {
+	p, err := plan.FirstBootPlan(plan.Choices{Storage: "luks-lvm", FS: "xfs", Loader: "grub-efi", Session: "console"}, plan.KernelConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := screen{width: 100, height: 28, boot: &bootReview{FirstBoot: p}}
+	key := func(k rune) { s.Update(tea.KeyPressMsg{Code: k}) }
+	key('d')
+	if s.boot.Choices.Initramfs != "reuse" {
+		t.Fatal(s.boot.Choices)
+	}
+	key('c')
+	if !strings.Contains(s.View().Content, "d initramfs") || s.boot.Choices.Initramfs != "maize" {
+		t.Fatal(s.View().Content)
+	}
+	key('d')
+	if s.boot.Choices.Initramfs != "dracut" || !strings.Contains(s.View().Content, "dracut builds") {
+		t.Fatal(s.View().Content)
+	}
+	key('c')
+	key('c')
+	if s.boot.Choices.Initramfs != "dracut" {
+		t.Fatal("lost preference")
+	}
+	key('d')
+	if s.boot.Choices.Initramfs != "maize" {
+		t.Fatal(s.boot.Choices)
+	}
+}

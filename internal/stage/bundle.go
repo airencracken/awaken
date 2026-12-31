@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/airencracken/awaken/internal/plan"
 )
 
 // Linux x86 boot protocol, setup_header.kernel_version is relative to
@@ -97,6 +99,10 @@ func distribution(ctx context.Context, o Options, root, boot string) (string, er
 	if err != nil {
 		return "", err
 	}
+	return dracutEntry(o, boot), nil
+}
+
+func dracutEntry(o Options, boot string) string {
 	args := "root=" + o.Device + " rootfstype=" + o.FS
 	if o.LUKSUUID != "" {
 		args += " rd.luks.uuid=luks-" + o.LUKSUUID
@@ -108,7 +114,7 @@ func distribution(ctx context.Context, o Options, root, boot string) (string, er
 		args += " rootflags=subvol=" + o.Subvol
 	}
 	base := "/" + filepath.Base(boot)
-	return fmt.Sprintf("menuentry 'Gentoo (Awaken)' {\n    linux %s/linux %s ro\n    initrd %s/initramfs\n}", base, args, base), nil
+	return fmt.Sprintf("menuentry 'Gentoo (Awaken)' {\n    linux %s/linux %s ro\n    initrd %s/initramfs\n}", base, args, base)
 }
 
 // transfer hashes the exact stream written to dest. An empty destination
@@ -149,6 +155,7 @@ func transfer(src *os.Root, name, dest string) (string, error) {
 const manifestFile = "awaken.json"
 
 type manifest struct {
+	Initramfs string `json:"initramfs,omitempty"`
 	digest    string
 	Subvol    string            `json:"subvolume,omitempty"`
 	LV        string            `json:"logical_volume,omitempty"`
@@ -168,6 +175,9 @@ var bootDir = regexp.MustCompile(`^boot/awaken-[0-9a-f]{24}$`)
 func (m manifest) validate() error {
 	if m.Schema != "awaken.bundle/v1" || !releaseName.MatchString(m.Release) || !bootDir.MatchString(m.Boot) || (m.Mode != "binary" && m.Mode != "custom") {
 		return errors.New("invalid Awaken boot bundle")
+	}
+	if m.Initramfs != "maize" && (!strings.HasPrefix(m.Device, "UUID=") || !uuid.MatchString(m.Device[5:]) || m.Encrypted != (m.LUKSUUID != "") || m.Encrypted && !uuid.MatchString(m.LUKSUUID)) {
+		return errors.New("expected a filesystem UUID and consistent dracut encryption settings")
 	}
 	must := []string{loader, "boot/config-" + m.Release, m.Boot + "/linux", m.Boot + "/initramfs", m.Boot + "/grub.cfg"}
 	allowed := map[string]bool{}
@@ -198,7 +208,7 @@ func (m manifest) validate() error {
 }
 
 func seal(ctx context.Context, root string, r Report) error {
-	m := manifest{Schema: "awaken.bundle/v1", Release: r.Release, Boot: r.Boot, Mode: r.Mode, Subvol: r.Subvol, LV: r.LV, LUKSUUID: r.LUKSUUID, Encrypted: r.Encrypted, Device: r.Device, FS: r.FS, Files: map[string]string{}}
+	m := manifest{Initramfs: r.Initramfs, Schema: "awaken.bundle/v1", Release: r.Release, Boot: r.Boot, Mode: r.Mode, Subvol: r.Subvol, LV: r.LV, LUKSUUID: r.LUKSUUID, Encrypted: r.Encrypted, Device: r.Device, FS: r.FS, Files: map[string]string{}}
 	src, err := os.OpenRoot(root)
 	if err != nil {
 		return err
@@ -257,6 +267,11 @@ func readManifest(src *os.Root) (manifest, error) {
 		return m, err
 	}
 	if err = json.Unmarshal(b, &m); err != nil {
+		return m, err
+	}
+	// Bundles created before generator selection used these defaults.
+	m.Initramfs, err = plan.Initramfs(m.Mode, m.Initramfs)
+	if err != nil {
 		return m, err
 	}
 	m.digest = fmt.Sprintf("%x", sha256.Sum256(b))

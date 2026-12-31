@@ -15,6 +15,7 @@ import (
 )
 
 type Installation struct {
+	Initramfs string       `json:"initramfs"`
 	Manifest  string       `json:"manifest_sha256"`
 	Mode      string       `json:"mode"`
 	Subvol    string       `json:"subvolume,omitempty"`
@@ -94,6 +95,7 @@ func install(ctx context.Context, from string, mounts []plan.Mount, reviewed *In
 	if err != nil {
 		return r, err
 	}
+	r.Initramfs = m.Initramfs
 	r.Release, r.Device = m.Release, m.Device
 	r.Manifest, r.Mode, r.Subvol, r.LV, r.Encrypted, r.LUKSUUID = m.digest, m.Mode, m.Subvol, m.LV, m.Encrypted, m.LUKSUUID
 	if mounts[0].Filesystem != m.FS {

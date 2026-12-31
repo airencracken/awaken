@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Choose Maize or dracut for a custom kernel with `--initramfs` or **d**
+  in the first-boot planner. Distribution kernels reuse the supplied image.
+
 - Stage a custom kernel, modules, and Maize initramfs or reuse a distribution
   kernel with its initramfs. Preview the mounted target and install an
   unsigned GRUB UEFI fallback without replacing an existing loader.
