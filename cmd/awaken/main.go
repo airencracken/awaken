@@ -21,6 +21,7 @@ const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
   awaken install --help
+  awaken cloud seed --help
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
   awaken kernel migrate --from dracut|genkernel --cmdline FILE [--json | --tui]
   awaken kernel stage --help
@@ -49,6 +50,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "awaken", version)
 		return 0
+	}
+	if args[0] == "cloud" {
+		return cloud(ctx, args[1:], out, stderr)
 	}
 	if args[0] == "install" {
 		return guided(ctx, args[1:], out, stderr)

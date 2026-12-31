@@ -115,7 +115,7 @@ class Storage(unittest.TestCase):
 				tree.mkdir()
 				source = d / "stage.xz"
 				source.write_bytes(lzma.compress(b"test archive"))
-				args = SimpleNamespace(image=d / "out" if image else None, user="alex", hostname="test",
+				args = SimpleNamespace(nocloud=False, grow_root=False, image=d / "out" if image else None, user="alex", hostname="test",
 					arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
 					package=["app-arch/lz4"], stage3=source, sha512=hashlib.sha512(source.read_bytes()).hexdigest())
 				args.arise.write_bytes(b"fixture")
@@ -237,6 +237,8 @@ esac
 			cmd = [sys.executable, lab["__file__"], "--bundle", d, "--awaken", archive,
 				"--busybox", archive, "--firmware", archive, "--qemu", "must-not-run"]
 			for args, expected in (
+				(["--nocloud"], "requires --image"),
+				(["--grow-root"], "requires --nocloud"),
 				(["--stage3", archive], "together"),
 				(["--package", "sys-apps/pv"], "together"),
 				(["--package", "sys-apps/pv-2"], "unversioned"),
@@ -269,7 +271,7 @@ esac
 			d = Path(tmp)
 			key = d / "login.pub"
 			key.write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\n")
-			args = SimpleNamespace(user="tester", hostname="server-1", image=d / "out",
+			args = SimpleNamespace(nocloud=False, grow_root=False, user="tester", hostname="server-1", image=d / "out",
 				authorized_key=key, stage3=d / "stage", package=None, allow_root_key=False)
 			info = dict(root_device="UUID="+FS, filesystem="ext4")
 			lab["image_settings"](args, info)
@@ -301,8 +303,50 @@ esac
 				self.assertEqual("--allow-root-key" in command, package)
 				self.assertEqual(disks[-1].name, "stage4.tar")
 
+	def test_cloud_image_defers_identity(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			d = Path(tmp)
+			tree = d / "tree"
+			tree.mkdir()
+			source = d / "source.xz"
+			source.write_bytes(lzma.compress(b"fixture"))
+			args = SimpleNamespace(user="tester", hostname="guest-one", image=d / "out",
+				nocloud=True, grow_root=True, package=None, allow_root_key=True,
+				stage3=source, sha512=hashlib.sha512(source.read_bytes()).hexdigest())
+			disks = [d / name for name in ("root", "boot", "esp")]
+			prepare = lab["stage3_guest"]
+			with mock.patch.dict(prepare.__globals__, run=mock.Mock()):
+				prepare(d, args, disks, tree, dict(filesystem="ext4"), FS, OUTER, "1234-ABCD")
+			cmd = lab["image_install"](args, tree, disks, FS, "1234-ABCD")
+			subprocess.run(["sh", "-n"], input=cmd, text=True, check=True)
+			subprocess.run(["sh", "-n", tree / "verify.start"], check=True)
+			self.assertIn("--nocloud --grow-root --allow-root-key", cmd)
+			self.assertNotIn("guest-one", cmd)
+			self.assertNotIn("--authorized-key", cmd)
+			self.assertFalse((tree / "login.pub").exists())
+			self.assertIn("GROW-PASS", (tree / "verify.start").read_text())
+
+	def test_cloud_trial_grows_only_the_copy(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			d = Path(tmp)
+			args = SimpleNamespace(image=d / "out", firmware="firmware", package=None, nocloud=True, grow_root=True)
+			image, stage, trial, seed = [d / name for name in ("gentoo.raw", "stage4.tar", "trial.raw", "seed.img")]
+			for path in (image, stage, trial, seed):
+				path.write_bytes(b"test")
+			publish = lab["verify_and_publish"]
+			def boot(args, disks, options, expected):
+				self.assertEqual(disks, [trial])
+				self.assertEqual(trial.stat().st_size, 4 + (512 << 20))
+				self.assertTrue(any(str(seed) in arg and "readonly=on" in arg for arg in options))
+				self.assertIn(b"GROW-PASS", expected)
+			with mock.patch.dict(publish.__globals__, vm=boot):
+				publish(args, d, image, stage, trial)
+			self.assertEqual((args.image / "gentoo.raw").stat().st_size, 4)
+			self.assertEqual((args.image / "seed.img").stat().st_mode & 0o777, 0o600)
+			self.assertIn("  seed.img", (args.image / "SHA512SUMS").read_text())
+
 	def test_stage4_login_and_identity(self):
-		args = SimpleNamespace(user="alex", login_key=b"public key\n", hostname="test", allow_root_key=False)
+		args = SimpleNamespace(nocloud=False, user="alex", login_key=b"public key\n", hostname="test", allow_root_key=False)
 		login = "home/alex/.ssh/authorized_keys"
 		root = "root/.ssh/authorized_keys"
 		required = {login: args.login_key, "etc/hostname": b"test\n", "etc/fstab": b"mounts",
@@ -327,6 +371,14 @@ esac
 			with self.assertRaisesRegex(ValueError, "missing required"):
 				check(required)
 			check(required | {root: args.login_key})
+			args.nocloud = True
+			del required[login]
+			required.update({"etc/hostname": b"awaken-template\n", "etc/awaken-cloud.json": b"policy",
+				"etc/init.d/awaken-cloud": b"service", "usr/local/libexec/awaken": b"binary"})
+			check(required)
+			for name in (login, root, "var/lib/awaken-cloud/keys/alex", "var/lib/awaken-cloud/instance.json"):
+				with self.subTest(name=name), self.assertRaises(ValueError):
+					check(required | {name: args.login_key})
 
 	def test_tar_disk_padding(self):
 		with tempfile.TemporaryDirectory() as tmp:
@@ -389,7 +441,7 @@ exit "$status"
 			with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
 				d = Path(tmp)
 				dest = d / "out"
-				args = SimpleNamespace(image=dest, firmware="firmware", package=["app-arch/lz4"])
+				args = SimpleNamespace(nocloud=False, image=dest, firmware="firmware", package=["app-arch/lz4"])
 				artifacts = [d / "gentoo.raw", d / "stage4.tar"]
 				for path in artifacts:
 					path.write_bytes(path.name.encode())

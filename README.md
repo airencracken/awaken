@@ -460,11 +460,73 @@ It allows 30 seconds for DHCP after the service starts. The archive check
 rejects unexpected authorized keys, SSH host keys, a machine ID, and
 leftover test files.
 The raw disk and tar are captured before SSH host keys are generated.
-They contain your hostname, authorized public key, and filesystem UUIDs.
+By default they contain your hostname, authorized public key, and filesystem UUIDs.
 Treat them as private, single-machine artifacts. A tar archive needs a
 restore step and matching filesystem UUIDs before booting. The builder does
 not import provider metadata, resize partitions, or upload to a cloud.
 BusyBox stage extraction does not preserve all extended attributes.
+
+### Deploy a template with a separate login disk
+
+Use `--nocloud` to give each copy of a machine its own hostname and SSH
+key. Install mtools and dosfstools on the builder. The example also opts
+into first-boot growth. Omit `--grow-root` for a fixed 4 GiB root.
+
+```sh
+python3 scripts/rehearse-kernel.py --bundle ./cloud-boot --awaken ./bin/awaken \
+  --busybox ./busybox --firmware "$ovmf" \
+  --stage3 ./stage3.tar.xz --sha512 "$expected" \
+  --image ./fleet --user alex --hostname kestrel --authorized-key ./login.pub \
+  --nocloud --grow-root &&
+(cd ./fleet && sha512sum -c SHA512SUMS)
+```
+
+Use `--kvm` for trusted inputs on an amd64 host with working KVM. The
+default uses software emulation. The builder boots a disposable copy
+with the generated `seed.img` and checks expansion on an extra 512 MiB
+when requested. The raw disk and tar keep a placeholder hostname and
+contain no seed key. Both retain the login name, root access policy, and
+filesystem UUIDs. Keep disks cloned from this template on separate guests.
+
+1. Keep `gentoo.raw` pristine. Import a copy as a UEFI VirtIO disk
+   (`/dev/vda`, 512-byte sectors). Increase its virtual capacity before
+   first boot if you opted into growth. Use VirtIO networking with DHCP.
+2. Attach `seed.img` as the **second, read-only VirtIO disk** (`/dev/vdb`).
+   Protect access to the VM's disk configuration. Whoever supplies the
+   first valid seed controls the login. With `--allow-root-key` on the
+   template, that key also controls root.
+3. Boot, check the hostname and mounts over SSH, and detach the seed
+   when the guest is shut down. Further boots use the saved identity.
+   To rotate access, update `/var/lib/awaken-cloud/keys/LOGIN` and any
+   separate root key. Replacing the seed has no effect.
+
+For a second machine, copy the pristine disk and generate a fresh seed.
+Preview first, then add `--apply`. Use `--json` for `awaken.seed/v1` or
+`--tui` for a terminal review. The preview shows the key fingerprint.
+
+```sh
+bin/awaken cloud seed --instance-id vm-002 --hostname merlin \
+  --authorized-key ./merlin.pub --output ./merlin.img
+```
+
+Awaken supports a narrow [NoCloud seed format](https://docs.cloud-init.io/en/latest/reference/datasources/nocloud.html).
+An 8 MiB FAT disk labelled `CIDATA` carries JSON `meta-data` with
+`instance-id`, `local-hostname`, and a one-element `public-keys` array.
+Use a plain Ed25519 public key and empty `user-data`. The guest rejects
+unknown metadata fields and nonempty user, vendor, or network data.
+It runs no supplied scripts and does not contact a metadata server.
+
+If SSH stays down, check the serial console for `awaken-cloud` errors.
+Correct the device or seed and reboot. After setup begins, retry with
+the original identity. A pending record protects interrupted setup
+from key substitution. Successful setup saves the instance ID, hostname,
+and fingerprint in `/var/lib/awaken-cloud/instance.json`.
+
+Growth only supports the builder's three-partition GPT layout with plain
+ext4 on `/dev/vda3` and a disk up to 16 TiB. The service checks the mounted
+devices, root UUID, and partition layout before using sfdisk, partx, and
+resize2fs. It never shrinks a partition. The builder does not upload
+images or configure a provider.
 
 ### Boot test coverage
 
@@ -500,6 +562,13 @@ matching UUIDs produced a second UEFI-bootable disk. Both guests accepted
 the configured user key, denied root SSH, and generated distinct SSH host
 keys. A separate run verified the explicit `--allow-root-key` option.
 These tests ran on QEMU with OVMF. Cloud provider imports remain untested.
+
+In a separate KVM trial, an Awaken NoCloud guest expanded a 4 GiB
+ext4 root on a 6 GiB disk. The original key and hostname still worked
+after a reboot with another seed and a reboot without one. A fresh
+guest with no seed kept SSH stopped. A second template with growth off
+kept its 4 GiB partition and accepted a separately generated seed.
+The trials used local VirtIO disks and DHCP.
 
 Changing only the EFI filesystem ID on a copy of the encrypted Btrfs guest
 still let GRUB boot. The rehearsal caught the missing `/boot/efi` mount.

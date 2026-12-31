@@ -16,7 +16,7 @@ import (
 )
 
 const guidedHelp = `awaken install --target DIR --from BUNDLE --hostname NAME --user LOGIN
-  --network offline|dhcp [--console-passwords] [--authorized-key FILE]
+  --network offline|dhcp [--console-passwords] [--authorized-key FILE | --nocloud [--grow-root]]
   [--allow-root-key] [--apply] [--json | --tui]
 
 Finish a trusted, freshly extracted amd64 OpenRC stage3. Mount root,
@@ -26,6 +26,8 @@ UUID mounts, and publishes the kernel and unsigned GRUB UEFI fallback.
 No partitioning or formatting. Use --console-passwords for interactive
 user and root passwords, or --authorized-key for key-only SSH with DHCP.
 --allow-root-key also authorizes that Ed25519 key for root.
+--nocloud installs a first-boot service for an Awaken CIDATA disk on vdb.
+--grow-root opts into expanding the Awaken GPT image on vda at first boot.
 `
 
 func guided(ctx context.Context, args []string, out, diag io.Writer) int {
@@ -41,6 +43,8 @@ func guided(ctx context.Context, args []string, out, diag io.Writer) int {
 	f.StringVar(&s.KeyFile, "authorized-key", "", "Ed25519 public key")
 	f.BoolVar(&s.Console, "console-passwords", false, "prompt for passwords")
 	f.BoolVar(&s.AllowRoot, "allow-root-key", false, "also allow root SSH by key")
+	f.BoolVar(&s.NoCloud, "nocloud", false, "defer SSH login to an Awaken seed disk")
+	f.BoolVar(&s.GrowRoot, "grow-root", false, "grow the template root on first boot")
 	apply := f.Bool("apply", false, "configure the target")
 	js := f.Bool("json", false, "JSON")
 	ui := f.Bool("tui", false, "terminal review")
@@ -101,10 +105,17 @@ func describeGuided(r stage.Guided) string {
 	if r.Console {
 		fmt.Fprintln(&b, "Local passwords for the new user and root")
 	}
-	if r.KeyID != "" {
+	if r.NoCloud {
+		fmt.Fprintln(&b, "First boot installs the hostname and SSH key from read-only CIDATA on /dev/vdb.")
+		if r.GrowRoot {
+			fmt.Fprintln(&b, "First boot will expand /dev/vda3 and its ext4 filesystem to fill the disk.")
+		}
+	} else if r.KeyID != "" {
 		fmt.Fprintln(&b, "Key-only SSH  "+r.KeyID)
+	}
+	if r.NoCloud || r.KeyID != "" {
 		if r.AllowRoot {
-			fmt.Fprintln(&b, "Root SSH enabled with this key")
+			fmt.Fprintln(&b, "Root SSH enabled with the login key")
 		} else {
 			fmt.Fprintln(&b, "Root SSH disabled")
 		}

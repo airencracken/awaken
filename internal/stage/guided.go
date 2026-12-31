@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +28,8 @@ type Settings struct {
 	Network   string `json:"network"`
 	Console   bool   `json:"console_passwords"`
 	AllowRoot bool   `json:"allow_root_key"`
+	NoCloud   bool   `json:"nocloud,omitempty"`
+	GrowRoot  bool   `json:"grow_root,omitempty"`
 	KeyFile   string `json:"-"`
 }
 
@@ -39,15 +42,31 @@ type Guided struct {
 	Applied bool         `json:"applied"`
 }
 
-func (s Settings) validate() error {
-	if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(s.Hostname) || s.Hostname == "localhost" {
+func validateHostname(host string) error {
+	if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(host) || host == "localhost" {
 		return errors.New("choose a lowercase hostname of up to 63 characters")
+	}
+	return nil
+}
+
+func (s Settings) validate() error {
+	if err := validateHostname(s.Hostname); err != nil {
+		return err
 	}
 	if !regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,30}$`).MatchString(s.User) || s.User == "root" {
 		return errors.New("choose a new non-root login name")
 	}
 	if s.Network != "offline" && s.Network != "dhcp" {
 		return errors.New("choose --network offline or dhcp")
+	}
+	if s.NoCloud {
+		if s.Console || s.KeyFile != "" || s.Network != "dhcp" {
+			return errors.New("NoCloud requires DHCP and only accepts keys from the seed disk")
+		}
+		return nil
+	}
+	if s.GrowRoot {
+		return errors.New("--grow-root requires --nocloud")
 	}
 	if s.KeyFile != "" && s.Network != "dhcp" || s.KeyFile == "" && s.AllowRoot {
 		return errors.New("SSH access needs --network dhcp and --authorized-key")
@@ -127,6 +146,9 @@ func fresh(root *os.Root, s Settings) error {
 		"etc/hostname", "etc/fstab.awaken-new", "etc/fstab.awaken-original", "home/" + s.User, "etc/machine-id", "root/.ssh",
 		"etc/runlevels/default/sshd", "etc/runlevels/default/dhcpcd", "etc/ssh/sshd_config.d/00-awaken.conf",
 	}
+	if s.NoCloud {
+		absent = append(absent, "etc/awaken-cloud.json", "var/lib/awaken-cloud", "usr/local/libexec/awaken", "etc/init.d/awaken-cloud", "etc/runlevels/default/awaken-cloud")
+	}
 	for _, name := range absent {
 		if _, err := root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("expected a fresh stage3, inspect %q before continuing", name)
@@ -136,7 +158,13 @@ func fresh(root *os.Root, s Settings) error {
 	if s.Network == "dhcp" {
 		files = append(files, "etc/init.d/dhcpcd")
 	}
-	if s.KeyFile != "" {
+	if s.NoCloud {
+		files = append(files, "etc/conf.d/sshd", "usr/bin/blkid")
+		if s.GrowRoot {
+			files = append(files, "usr/bin/sfdisk", "usr/bin/partx", "usr/bin/resize2fs")
+		}
+	}
+	if s.KeyFile != "" || s.NoCloud {
 		files = append(files, "etc/init.d/sshd", "etc/ssh/sshd_config")
 	}
 	for _, name := range files {
@@ -163,7 +191,7 @@ func fresh(root *os.Root, s Settings) error {
 			return errors.New("existing login found, use a fresh stage3")
 		}
 	}
-	if s.KeyFile != "" {
+	if s.KeyFile != "" || s.NoCloud {
 		config, err := root.ReadFile("etc/ssh/sshd_config")
 		// OpenSSH uses the first value of many options. An earlier directive
 		// or Match block could silently override the reviewed login policy.
@@ -224,9 +252,11 @@ key=$4
 access=$5
 console=$6
 fstab=$7
+policy=$8
+service=$9
 test -x /sbin/init && test -x /bin/bash && test -x /usr/sbin/useradd || exit 1
 if [[ $net == dhcp ]]; then test -x /etc/init.d/dhcpcd || exit 1; fi
-if [[ -n $key ]]; then
+if [[ -n $key || -n $policy ]]; then
 	test -x /etc/init.d/sshd && test -d /etc/ssh/sshd_config.d || exit 1
 fi
 useradd -m -U -s /bin/bash -G wheel "$name" || exit 1
@@ -243,8 +273,22 @@ if [[ -n $key ]]; then
 	if [[ $access == prohibit-password ]]; then
 		install -d -m 0700 /root/.ssh && printf '%s\n' "$key" > /root/.ssh/authorized_keys || exit 1
 	fi
+fi
+if [[ -n $policy ]]; then
+	install -d -m 0755 /usr/local/libexec /var/lib/awaken-cloud /var/lib/awaken-cloud/keys &&
+	cat <&3 > /usr/local/libexec/awaken &&
+	printf '%s\n' "$policy" > /etc/awaken-cloud.json &&
+	printf '%s' "$service" > /etc/init.d/awaken-cloud &&
+	chmod 0755 /usr/local/libexec/awaken /etc/init.d/awaken-cloud &&
+	ln -s /etc/init.d/awaken-cloud /etc/runlevels/default/awaken-cloud &&
+	printf '\nrc_need="${rc_need} awaken-cloud"\n' >> /etc/conf.d/sshd || exit 1
+fi
+if [[ -n $key || -n $policy ]]; then
 	printf 'AuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin %s\n' "$access" > /etc/ssh/sshd_config.d/00-awaken.conf &&
 	ln -s /etc/init.d/sshd /etc/runlevels/default/sshd || exit 1
+	if [[ -n $policy ]]; then
+		printf 'AuthorizedKeysFile .ssh/authorized_keys /var/lib/awaken-cloud/keys/%%u\n' >> /etc/ssh/sshd_config.d/00-awaken.conf || exit 1
+	fi
 fi
 if [[ $net == dhcp ]]; then
 	ln -s /etc/init.d/dhcpcd /etc/runlevels/default/dhcpcd || exit 1
@@ -256,6 +300,22 @@ ln /etc/fstab /etc/fstab.awaken-original &&
 mv -T /etc/fstab.awaken-new /etc/fstab
 `
 
+func readKey(path string) (string, string, error) {
+	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return "", "", err
+	}
+	defer file.Close()
+	if fi, e := file.Stat(); e != nil || !fi.Mode().IsRegular() {
+		return "", "", errors.New("supply a regular public key file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 4097))
+	if err != nil || len(data) > 4096 {
+		return "", "", errors.New("expected a small SSH public key file")
+	}
+	return publicKey(data)
+}
+
 func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guided, diag io.Writer) (Guided, error) {
 	r := Guided{Schema: "awaken.install/v1", Settings: s}
 	if err := s.validate(); err != nil {
@@ -263,19 +323,8 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 	}
 	key := ""
 	if s.KeyFile != "" {
-		file, err := os.OpenFile(s.KeyFile, os.O_RDONLY|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return r, err
-		}
-		defer file.Close()
-		if fi, e := file.Stat(); e != nil || !fi.Mode().IsRegular() {
-			return r, errors.New("supply a regular public key file")
-		}
-		data, err := io.ReadAll(io.LimitReader(file, 4097))
-		if err != nil || len(data) > 4096 {
-			return r, errors.New("expected a small SSH public key file")
-		}
-		key, r.KeyID, err = publicKey(data)
+		var err error
+		key, r.KeyID, err = readKey(s.KeyFile)
 		if err != nil {
 			return r, err
 		}
@@ -291,6 +340,9 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 	r.Fstab, err = mountedFstab(r.Boot.Mounts, r.Boot.Subvol)
 	if err != nil {
 		return r, err
+	}
+	if s.GrowRoot && (r.Boot.Mounts[0].Filesystem != "ext4" || r.Boot.Encrypted || r.Boot.LV != "" || !strings.HasPrefix(r.Boot.Device, "UUID=") || !strings.HasPrefix(r.Fstab, r.Boot.Device+" / ")) {
+		return r, errors.New("root expansion requires a plain ext4 image with matching UUID")
 	}
 	base, err := openParent(r.Boot.Mounts[0], "", false)
 	if err != nil {
@@ -321,7 +373,22 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 	if s.AllowRoot {
 		access = "prohibit-password"
 	}
-	cmd := exec.CommandContext(ctx, "/bin/bash", "--noprofile", "--norc", "-c", configure, "awaken", s.User, s.Hostname, s.Network, key, access, fmt.Sprint(s.Console), r.Fstab)
+	var policy []byte
+	var extra []*os.File
+	if s.NoCloud {
+		policy, err = json.Marshal(cloudPolicy{User: s.User, RootUUID: strings.TrimPrefix(r.Boot.Device, "UUID="), Grow: s.GrowRoot, RootSSH: s.AllowRoot})
+		if err != nil {
+			return r, err
+		}
+		binary, err := os.Open("/proc/self/exe")
+		if err != nil {
+			return r, err
+		}
+		defer binary.Close()
+		extra = append(extra, binary)
+	}
+	cmd := exec.CommandContext(ctx, "/bin/bash", "--noprofile", "--norc", "-c", configure, "awaken", s.User, s.Hostname, s.Network, key, access, fmt.Sprint(s.Console), r.Fstab, string(policy), cloudService)
+	cmd.ExtraFiles = extra
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: path}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C"}

@@ -88,7 +88,7 @@ def vm(args, disks, extra, expected, unlock=False):
 	cmd = [args.qemu, "-nodefaults", "-no-user-config", "-no-reboot",
 		"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
 		"-display", "none", "-serial", "stdio", "-monitor", "none", "-net", "none",
-		"-accel", "tcg", "-cpu", "max", "-m", "1024", "-machine", machine]
+		"-accel", "kvm" if args.kvm else "tcg", "-cpu", "host" if args.kvm else "max", "-m", "1024", "-machine", machine]
 	if args.rom_dir:
 		cmd.extend(["-L", args.rom_dir])
 	cmd.extend(extra)
@@ -352,9 +352,17 @@ def stage3_guest(d, args, disks, tree, info, uid, boot_id, esp_id):
 		run("mke2fs", "-q", "-t", "ext4", disks[-1], "2048M")
 	fs = info["filesystem"]
 	if args.image:
+		key = f"/home/{args.user}/.ssh/authorized_keys"
+		if args.nocloud:
+			key = f"/var/lib/awaken-cloud/keys/{args.user}"
+		checks = "true"
+		if args.grow_root:
+			checks = """[ "$(cat /sys/block/vda/vda3/size)" = 9437184 ] &&
+	[ "$(stat -f -c %b /)" -gt 1048576 ] && echo GROW-PASS"""
 		verify = f"""[ "$(hostname)" = "{args.hostname}" ] &&
 	id {args.user} &&
-	[ -s /home/{args.user}/.ssh/authorized_keys ] &&
+	[ -s {key} ] &&
+	{checks} &&
 	rc-service sshd status &&
 	rc-service dhcpcd status &&
 	wait_for_ipv4 &&
@@ -437,9 +445,14 @@ def image_install(args, tree, disks, boot_id, esp_id):
 	disks.append(tree.parent / "stage4.tar")
 	with disks[-1].open("xb") as dst:
 		dst.truncate(3 << 30)
-	(tree / "login.pub").write_bytes(args.login_key)
-	cmd = (f"awaken install --target /mnt --from /bundle --user {args.user} --hostname {args.hostname}"
-		" --network dhcp --authorized-key /login.pub")
+	cmd = f"awaken install --target /mnt --from /bundle --user {args.user} --network dhcp"
+	if args.nocloud:
+		cmd += " --hostname awaken-template --nocloud"
+		if args.grow_root:
+			cmd += " --grow-root"
+	else:
+		(tree / "login.pub").write_bytes(args.login_key)
+		cmd += f" --hostname {args.hostname} --authorized-key /login.pub"
 	if args.allow_root_key:
 		cmd += " --allow-root-key"
 	return f"""ln -s /dev/vdb /dev/disk/by-uuid/{boot_id} &&
@@ -483,7 +496,11 @@ def trim_tar(path, args=None):
 			"boot/efi/EFI/BOOT/BOOTX64.EFI": None,
 			"etc/fstab": None,
 		}
-		if args.allow_root_key:
+		if args.nocloud:
+			del required[f"home/{args.user}/.ssh/authorized_keys"]
+			required.update({"etc/hostname": b"awaken-template\n", "etc/awaken-cloud.json": None,
+				"etc/init.d/awaken-cloud": None, "usr/local/libexec/awaken": None})
+		elif args.allow_root_key:
 			required["root/.ssh/authorized_keys"] = args.login_key
 
 	# The guest wrote to a fixed-size zeroed disk. Follow tar headers so that
@@ -495,6 +512,7 @@ def trim_tar(path, args=None):
 			name = member.name.removeprefix("./")
 			if (name in ("etc/machine-id", "etc/local.d/awaken.start", "awaken-lab")
 					or name.startswith(("etc/ssh/ssh_host_", "awaken-lab/"))
+					or args.nocloud and name.startswith("var/lib/awaken-cloud/") and not member.isdir()
 					or name.endswith("/authorized_keys") and name not in required):
 				raise ValueError(f"unexpected identity or test file in stage4: {name!r}")
 			if name in required:
@@ -513,7 +531,7 @@ def trim_tar(path, args=None):
 		raw.truncate(end + 1024)
 
 
-def export_image(args, d, tree, disks):
+def export_image(args, d, disks):
 	root, boot, esp, *_, stage = disks
 	trim_tar(stage, args)
 	image = d / "gentoo.raw"
@@ -538,13 +556,24 @@ def verify_and_publish(args, d, image, stage, trial):
 	checks = [b"MOUNTS-PASS", b"NETWORK-PASS", b"OPENRC-PASS"]
 	if args.package:
 		checks.append(b"ARISE-PASS")
-	vm(args, [trial], ["-bios", args.firmware, "-boot", "order=c,strict=on",
-		"-netdev", "user,id=nic,restrict=on", "-device", "virtio-net-pci,netdev=nic,romfile="],
-		checks)
+	options = ["-bios", args.firmware, "-boot", "order=c,strict=on",
+		"-netdev", "user,id=nic,restrict=on", "-device", "virtio-net-pci,netdev=nic,romfile="]
+	artifacts = [image, stage]
+	if args.nocloud:
+		seed = d / "seed.img"
+		artifacts.append(seed)
+		# Assign PCI addresses in boot order so the seed is always vdb.
+		options += ["-drive", f"file={seed},if=none,id=seed,readonly=on,format=raw",
+			"-device", "virtio-blk-pci,drive=seed,addr=0x10"]
+		if args.grow_root:
+			with trial.open("r+b") as f:
+				f.truncate(trial.stat().st_size + (512 << 20))
+			checks.append(b"GROW-PASS")
+	vm(args, [trial], options, checks)
 	result = d / "result"
 	result.mkdir(mode=0o700)
 	with (result / "SHA512SUMS").open("x") as sums:
-		for artifact in (image, stage):
+		for artifact in artifacts:
 			artifact.chmod(0o600)
 			with artifact.open("rb") as src:
 				print(hashlib.file_digest(src, "sha512").hexdigest(), " "+artifact.name, file=sums)
@@ -553,7 +582,7 @@ def verify_and_publish(args, d, image, stage, trial):
 	libc = ctypes.CDLL(None, use_errno=True)
 	if libc.renameat2(-100, os.fsencode(result), -100, os.fsencode(args.image), 1):
 		raise OSError(ctypes.get_errno(), "cannot publish new image directory")
-	print("Created gentoo.raw, stage4.tar, and SHA512SUMS in", args.image)
+	print("Created", ", ".join(p.name for p in artifacts), "and SHA512SUMS in", args.image)
 
 
 def main():
@@ -573,10 +602,17 @@ def main():
 	parser.add_argument("--hostname", help="lowercase hostname for the image")
 	parser.add_argument("--authorized-key", type=Path, help="one Ed25519 public key for SSH with DHCP")
 	parser.add_argument("--allow-root-key", action="store_true", help="also authorize this key for root SSH in the image")
+	parser.add_argument("--nocloud", action="store_true", help="keep the login key and hostname on a separate seed.img")
+	parser.add_argument("--grow-root", action="store_true", help="expand the NoCloud GPT root at first boot")
+	parser.add_argument("--kvm", action="store_true", help="use hardware virtualization for trusted inputs")
 	parser.add_argument("--qemu", default="qemu-system-x86_64")
 	parser.add_argument("--rom-dir")
 	parser.add_argument("--bios")
 	args = parser.parse_args()
+	if args.grow_root and not args.nocloud:
+		parser.error("--grow-root requires --nocloud")
+	if args.nocloud and not args.image:
+		parser.error("--nocloud requires --image")
 	if (args.stage3 is None) != (args.sha512 is None):
 		parser.error("use --stage3 and --sha512 together")
 	inputs = (args.arise, args.repository, args.binpkgs, args.package)
@@ -607,6 +643,11 @@ def main():
 		d = Path(tmp)
 		if "," in tmp or "\n" in tmp:
 			parser.error("choose a TMPDIR without commas")
+		if args.nocloud:
+			pub = d / "trial.pub"
+			pub.write_bytes(args.login_key)
+			run(args.awaken, "cloud", "seed", "--hostname", args.hostname, "--instance-id", str(uuid.uuid4()),
+				"--authorized-key", pub, "--output", d / "seed.img", "--apply")
 		tree = d / "tree"
 		for name in ("bin", "sbin", "usr/bin", "etc", "dev", "sys", "proc", "run", "boot", "mnt", "tmp"):
 			(tree / name).mkdir(parents=True)
@@ -711,7 +752,7 @@ $bb reboot -f
 			(["-bios", args.bios] if args.bios else []) + ["-kernel", args.bundle / info["boot"] / "linux", "-initrd", archive,
 			"-append", "console=ttyS0,115200 rdinit=/init reboot=k panic=1"], checks)
 		if args.image:
-			return export_image(args, d, tree, disks)
+			return export_image(args, d, disks)
 		# Keep /dev/vda stable and let Linux see both boot disks even without ATA.
 		boot_checks = [b"ROOT-PASS"]
 		if args.stage3:

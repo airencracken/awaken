@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Build a NoCloud template with `--nocloud` and create separate CIDATA
+  disks with `awaken cloud seed`. Opt into first-boot ext4 growth with
+  `--grow-root`. Use `--kvm` to accelerate trusted QEMU rehearsals.
+
 - Finish a mounted OpenRC stage3 with `awaken install`. Preview UUID
   mounts, a wheel account, optional DHCP and key-only SSH, and the boot
   bundle in text, JSON, or the terminal review.
