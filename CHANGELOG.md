@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Search and preview kernel choices through `awaken kernel` with Maize.
 - Plan an amd64 OpenRC installation with `awaken first-boot`. Review
   storage, bootloader, and initial package choices in the CLI, JSON, or
   optional TUI. Keep desktop changes separate from the first boot.

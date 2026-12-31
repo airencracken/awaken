@@ -57,6 +57,29 @@ JSON uses `awaken.first-boot/v1`. Preview arguments are arrays in
 `preview_argv`, `firmware_preview_argv`, `kernel_preview_argv`, and
 optionally `later_preview_argv`. Awaken never runs those commands.
 
+## Review kernel options
+
+Install a version of Maize with `review --evidence` on your PATH. Use
+a TUI-enabled Maize for the editor. Awaken delegates this optional command
+to Maize and passes through its output, JSON schema, and exit status.
+
+```sh
+awaken kernel --kernel-tree /usr/src/linux --symbol bubblewrap
+awaken kernel --kernel-tree /usr/src/linux --symbol nvme --json
+awaken kernel --kernel-tree /usr/src/linux --live --tui --output ./laptop.fragment
+```
+
+Press `/` to find a device, driver, package, or symbol. Press `e` to
+focus on matches and `a` for all options. Compare the running value with
+a candidate supplied via `--config FILE`. Use `y`, `m`, or `n` to stage
+changes, `v` to review their effects, `u` to undo, and `w` to write a new
+fragment. For a script, try `--live --set USER_NS=y --json`.
+
+Use `--live` only with trusted sources. It executes kernel build tools.
+Driver matches are clues. Check coverage and warnings with `b`. On a
+mounted `--root`, Maize skips the host's hardware and running settings.
+Keep your working kernel until you have tested the new one.
+
 ## Check a target
 
 Build on Linux with Go 1.26 or newer and Make. The default build is a
