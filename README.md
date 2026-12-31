@@ -242,15 +242,22 @@ JSON uses `awaken.kernel-stage/v1`, `awaken.kernel-install/v1`, and
 
 ### Rehearse in QEMU
 
-Build a small test bundle with `--serial --fs ext4` and built-in VirtIO PCI
-and block, ext4, VFAT, serial console, and devtmpfs support. For encrypted
-or LVM tests, build in device mapper and any required crypto drivers too.
-Use static Awaken and BusyBox, QEMU, combined OVMF firmware, cpio, mke2fs,
-and mkfs.fat. Run as an ordinary user.
+Run as an ordinary user. Stage a test bundle with `--serial` and built-in
+support for VirtIO PCI and block, the root filesystem, ext4, VFAT, serial
+console, and devtmpfs. Encrypted and LVM roots also need device mapper
+and the relevant crypto drivers. Use static Awaken and BusyBox, QEMU,
+combined OVMF firmware, cpio, mke2fs, and mkfs.fat.
+
+Choose `--fs ext4`, `--fs xfs`, or `--fs btrfs` when staging. Install the
+corresponding mkfs tool on the host. To test a nested Btrfs subvolume, stage
+with `--subvol @/root` and run the script with `--btrfs /path/to/static/btrfs`.
+The installer creates the subvolume and leaves the top level without an
+init. It checks that omitting the subvolume from the manifest blocks
+installation (`SUBVOL-REJECT-PASS`).
 
 | Root layout | Maize `--device` | dracut or genkernel | Extra rehearsal tools |
 | --- | --- | --- | --- |
-| Plain ext4 | `/dev/vda` or filesystem UUID | Filesystem UUID | None |
+| Plain | `/dev/vda` or filesystem UUID | Filesystem UUID | None |
 | LUKS | `/dev/vda` or LUKS UUID | Filesystem UUID and `--luks-uuid` | `--cryptsetup` |
 | Linear LVM | `/dev/vda` | Filesystem UUID | `--lvm` |
 | Linear LVM inside LUKS | `/dev/vda` or LUKS UUID | Filesystem UUID and `--luks-uuid` | Both |
@@ -275,14 +282,55 @@ test passphrase. The test init checks that root starts read-only, remounts it,
 writes and reads a probe, and returns it to read-only before `ROOT-PASS`.
 These tests use software emulation. No physical disk or host key is needed.
 
+### Boot a Gentoo stage3 in the guest
+
+To exercise a real OpenRC userspace, add a trusted amd64 OpenRC stage3 and
+the SHA-512 from its authenticated Gentoo DIGESTS file. Verify the signature
+before supplying the digest. Use Python 3.11 or newer, a BusyBox with tar,
+and a temporary directory with at least 8 GiB free.
+
+```sh
+python3 scripts/rehearse-kernel.py --bundle ./test-boot --awaken ./bin/awaken \
+  --busybox ./busybox --firmware "$ovmf" \
+  --stage3 ./stage3.tar.xz --sha512 "$expected"
+```
+
+The host verifies the compressed file and decompresses up to 2 GiB of tar
+data without extracting any archive entries. Inside the guest, `awaken plan`
+checks the empty mount, the tar digest, and archive contents. BusyBox
+extracts the stage, and the harness writes a root-only fstab and an OpenRC
+local startup check. The archive disk is absent on reboot. `OPENRC-PASS`
+requires the default runlevel, the installed init as PID 1, Gentoo package
+records, and a successful write and read on the expected root filesystem.
+The harness rejects OpenRC failure markers even when the local check runs.
+Stage3 guests use QEMU's CMOS clock with HPET disabled to avoid a virtual
+RTC interrupt timeout in OpenRC's hwclock service.
+
+This is a disposable boot test. It does not provision accounts, networking,
+or persistent boot mounts, and BusyBox tar does not preserve all extended
+attributes. Keep the rehearsal separate from any real installation.
+
 Run `python3 scripts/test_rehearse_kernel.py` for fast checks without QEMU.
 
-All 12 combinations above booted in QEMU TCG with OVMF, GRUB, and the same
-amd64 Linux 7.3.0-gentoo kernel. The tests used Maize, dracut 111, and
-genkernel 4.3.17. The three encrypted LVM cases also rejected the incomplete
-manifest. These checks cover ext4, a single disk for root, LUKS2, linear LVM,
-and a small test init. Verify your actual controller, firmware, and init
-before changing the default boot entry.
+### Boot test coverage
+
+All 36 small-init combinations booted through OVMF and GRUB under QEMU
+TCG with the same amd64 Linux 7.3.0-gentoo kernel. Each cell covers plain,
+LUKS2, linear LVM, and linear LVM inside LUKS2 on one root disk.
+
+| Filesystem | Maize | dracut 111 | genkernel 4.3.17 |
+| --- | --- | --- | --- |
+| ext4 | 4/4 | 4/4 | 4/4 |
+| XFS | 4/4 | 4/4 | 4/4 |
+| Btrfs `@/root` | 4/4 | 4/4 | 4/4 |
+
+All nine encrypted LVM cases also rejected a manifest that omitted the LV.
+
+Two additional Maize boots used Gentoo's
+`stage3-amd64-openrc-20260906T170102Z.tar.xz` on plain XFS and Btrfs
+`@/root`. Both reached OpenRC's default runlevel and passed the write check.
+The encrypted and LVM tests used the small init only. Verify your actual
+controller, firmware, and init before changing the default boot entry.
 
 ### Remember occasional hardware
 

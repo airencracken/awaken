@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Check the actual LUKS and LVM layers before publishing boot files. Rehearse
-  plain, encrypted, and linear LVM ext4 roots on disposable QEMU disks.
+  plain, encrypted, and linear LVM roots on ext4, XFS, or Btrfs in QEMU.
+- Boot a verified amd64 OpenRC stage3 in the disposable rehearsal guest.
+  Check the selected root, installed init, and default runlevel.
 - Reuse trusted genkernel helper builds with `kernel stage --genkernel-cache DIR`.
   Staging still uses a temporary cache by default.
 
