@@ -57,7 +57,46 @@ cannot check the storage controller, actual image contents, or firmware.
 
 JSON uses `awaken.first-boot/v1`. Preview arguments are arrays in
 `preview_argv`, `firmware_preview_argv`, `kernel_preview_argv`, and
-optionally `later_preview_argv`. Awaken never runs those commands.
+optionally `later_preview_argv`. For GRUB UEFI, `kernel_tools` includes
+`guided_install_template_argv` for a fresh stage and `install_template_argv`
+for boot files alone. Choose one. The planner never runs those commands.
+
+## Finish a fresh installation
+
+After verifying and extracting a trusted amd64 OpenRC stage3, mount
+the separate ext4 boot partition at `/boot` and the FAT EFI partition at
+`/boot/efi` under the new root. Use a staged GRUB UEFI bundle matching
+the root device, encryption, LVM, and subvolume. Run from trusted live
+media with `/proc` and `/dev/disk/by-uuid` available.
+
+For a laptop with a local console, preview the changes first.
+
+```sh
+awaken install --target /mnt/gentoo --from ./boot-bundle \
+  --hostname kestrel --user alex --network dhcp --console-passwords
+```
+
+Add `--json` for `awaken.install/v1` or `--tui` to review interactively.
+Check the selected devices and UUIDs, then repeat with `--apply`. The
+terminal build asks for confirmation in the review. With
+`--console-passwords`, the target's `passwd` prompts for local user and
+root passwords. Keep the terminal attached and make the target's virtual
+filesystems available for PAM. Use `--network offline` to leave DHCP off.
+
+For a remote login, use `--network dhcp --authorized-key ./login.pub`.
+Supply a single Ed25519 public key. The target enables dhcpcd and
+key-only SSH. The report shows the key fingerprint. Root SSH stays off
+unless you add `--allow-root-key`, which grants the same key root access.
+A wheel account alone cannot administer the system. Plan a local root
+password or an explicit administrative access path.
+
+Apply runs programs from the target as root. Only use a trusted fresh
+stage3. The installer refuses active fstab entries, existing login homes,
+and unexpected mounts over configuration or home directories. It keeps
+the old file as `/etc/fstab.awaken-original`. Account changes and service
+configuration can persist if a later step fails. Inspect those changes
+and preview `awaken kernel install` before rebooting. The command does
+not partition a disk, create LUKS keys, or extract an archive.
 
 ## Choose a kernel
 
@@ -369,6 +408,64 @@ Arise itself runs from `/awaken-lab` as a test tool.
 
 Run `python3 scripts/test_rehearse_kernel.py` for fast checks without QEMU.
 
+### Build a bootable image and a stage4
+
+Run as an ordinary user. The image builder creates an amd64 UEFI guest
+from a trusted OpenRC stage3. Use a plain ext4 bundle staged with
+`--device UUID=...`, a unique filesystem UUID, and `--serial`. Include
+GPT, VirtIO PCI, block, and network drivers, IPv4, and packet sockets
+in the kernel. The rehearsal passphrase must never ship in an image,
+so encrypted rehearsal layouts are refused.
+
+For example, start with a full kernel config and a static BusyBox.
+Keep the same UUID when you repeat this preview with `--apply`.
+
+```sh
+root_uuid=$(uuidgen) || exit 1
+bin/awaken kernel stage --kernel-tree /usr/src/linux --config ./cloud.config \
+  --busybox ./busybox --serial --fs ext4 --device "UUID=$root_uuid" \
+  --require-built-in EFI_PARTITION --require-built-in VIRTIO_PCI \
+  --require-built-in VIRTIO_BLK --require-built-in VIRTIO_NET \
+  --require-built-in INET --require-built-in PACKET --output ./cloud-boot
+```
+
+In addition to the rehearsal dependencies, install sfdisk and debugfs,
+use QEMU with user networking, and allow 24 GiB free under the output
+parent. Use a fresh directory name. Only give the builder a public key.
+
+```sh
+python3 scripts/rehearse-kernel.py --bundle ./cloud-boot --awaken ./bin/awaken \
+  --busybox ./busybox --firmware "$ovmf" \
+  --stage3 ./stage3.tar.xz --sha512 "$expected" \
+  --image ./kestrel --hostname kestrel --user alex --authorized-key ./login.pub &&
+(cd ./kestrel && sha512sum -c SHA512SUMS)
+```
+
+Add the offline Arise package arguments above to seed applications.
+The temporary cache, partial repository, and test programs stay outside
+the published system. The example gives `alex` a wheel account without
+root access. For a machine administered entirely over SSH, explicitly
+add `--allow-root-key` if this key should also grant root access.
+
+| Output | Use |
+| --- | --- |
+| `gentoo.raw` | Single GPT disk with an EFI partition, ext4 boot, and ext4 root. Use UEFI with Secure Boot off, VirtIO, and DHCP. |
+| `stage4.tar` | Pre-boot filesystem archive with package records, boot files, and the configured login. Review with `awaken plan --stage4` before restoring. |
+| `SHA512SUMS` | Checksums of both artifacts. Authenticate the source separately. |
+
+The test boots a second disk with a temporary startup probe and restricted
+QEMU networking. It checks the mounts, hostname, user, DHCP address,
+SSH service, and optional packages before publishing the directory.
+It allows 30 seconds for DHCP after the service starts. The archive check
+rejects unexpected authorized keys, SSH host keys, a machine ID, and
+leftover test files.
+The raw disk and tar are captured before SSH host keys are generated.
+They contain your hostname, authorized public key, and filesystem UUIDs.
+Treat them as private, single-machine artifacts. A tar archive needs a
+restore step and matching filesystem UUIDs before booting. The builder does
+not import provider metadata, resize partitions, or upload to a cloud.
+BusyBox stage extraction does not preserve all extended attributes.
+
 ### Boot test coverage
 
 All 36 small-init combinations booted through OVMF and GRUB under QEMU
@@ -395,6 +492,14 @@ The package runs installed and verified both example GPKGs.
 | Maize | XFS | Plain | Yes |
 | genkernel | ext4 | Linear LVM | Yes |
 | Maize | XFS | LVM inside LUKS2 | Yes |
+
+A separate Maize image test used the same stage3 with a plain ext4 root,
+VirtIO, DHCP, and both example packages. The stage4 contained 298 installed
+records and two world entries. Restoring the tar to fresh partitions with
+matching UUIDs produced a second UEFI-bootable disk. Both guests accepted
+the configured user key, denied root SSH, and generated distinct SSH host
+keys. A separate run verified the explicit `--allow-root-key` option.
+These tests ran on QEMU with OVMF. Cloud provider imports remain untested.
 
 Changing only the EFI filesystem ID on a copy of the encrypted Btrfs guest
 still let GRUB boot. The rehearsal caught the missing `/boot/efi` mount.
@@ -496,8 +601,9 @@ identify the current mount and device only for this session.
 | 1 | Blocked plan, or an inspection error on stderr. |
 | 2 | Invalid command or arguments. |
 
-`awaken plan` is read-only. Awaken cannot partition disks, format
-filesystems, extract archives, or install packages.
+`awaken plan` is read-only. The mounted installer leaves partitioning,
+formatting, and stage extraction to the operator. The image builder works
+only on newly created virtual disks.
 A clean review does not prove that a machine will boot.
 
 ## Where this is going

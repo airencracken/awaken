@@ -20,6 +20,7 @@ const version = "0.0.1"
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
+  awaken install --help
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
   awaken kernel migrate --from dracut|genkernel --cmdline FILE [--json | --tui]
   awaken kernel stage --help
@@ -32,7 +33,7 @@ const usage = `Awaken  |  Bring Gentoo to life
 
 Check a mounted destination and optionally inspect one installation or backup archive.
 Plans are read-only. Kernel review can export a new fragment with --output.
-Kernel stage and install write only with --apply. Check each command's --help.
+Staging and both install commands write only with --apply. Check each command's --help.
 Exit 0 for success, 1 for a blocker or operation error, 2 for usage.
 `
 
@@ -48,6 +49,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "awaken", version)
 		return 0
+	}
+	if args[0] == "install" {
+		return guided(ctx, args[1:], out, stderr)
 	}
 	if args[0] == "kernel" {
 		return kernelReview(ctx, args[1:], out, stderr)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Fast fixture and serial-console checks without a VM or a disk."""
+"""Fast fixture and serial-console checks without a VM or a physical disk."""
 import argparse
 import contextlib
 import hashlib
@@ -9,8 +9,10 @@ import lzma
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -86,7 +88,7 @@ class Storage(unittest.TestCase):
 	def test_offline_inputs(self):
 		with tempfile.TemporaryDirectory() as tmp:
 			d = Path(tmp)
-			args = SimpleNamespace(arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
+			args = SimpleNamespace(image=None, arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
 				package=["app-arch/lz4", "dev-libs/snowball-stemmer"])
 			args.arise.write_bytes(b"fixture")
 			args.repository.mkdir()
@@ -106,14 +108,15 @@ class Storage(unittest.TestCase):
 				lab["provisioning"](args, incoming, "/dev/vdf")
 
 	def test_stage3_guest_disks(self):
-		for mapped in (False, True):
-			with self.subTest(mapped=mapped), tempfile.TemporaryDirectory() as tmp:
+		for mapped, image in ((False, False), (True, False), (False, True)):
+			with self.subTest(mapped=mapped, image=image), tempfile.TemporaryDirectory() as tmp:
 				d = Path(tmp)
 				tree = d / "tree"
 				tree.mkdir()
 				source = d / "stage.xz"
 				source.write_bytes(lzma.compress(b"test archive"))
-				args = SimpleNamespace(arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
+				args = SimpleNamespace(image=d / "out" if image else None, user="alex", hostname="test",
+					arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
 					package=["app-arch/lz4"], stage3=source, sha512=hashlib.sha512(source.read_bytes()).hexdigest())
 				args.arise.write_bytes(b"fixture")
 				args.repository.mkdir()
@@ -133,11 +136,18 @@ class Storage(unittest.TestCase):
 				self.assertLess(install.index("umount /mnt/var/tmp/arise"), install.index("echo PROVISION-PASS"))
 				subprocess.run(["sh", "-n"], input=install, text=True, check=True)
 				subprocess.run(["sh", "-n", tree / "verify.start"], check=True)
+				probe = (tree / "verify.start").read_text()
+				self.assertEqual("wait_for_ipv4 &&" in probe, image)
+				self.assertEqual("/mnt/etc/local.d/awaken.start" in install, not image)
+				if image:
+					self.assertLess(install.index("umount /mnt/awaken-lab"), install.index("echo PROVISION-PASS"))
+					self.assertIn("/awaken-lab/verify", probe)
+					self.assertIn("id alex", probe)
 
 	def test_guest_package_workflow(self):
 		with tempfile.TemporaryDirectory() as tmp:
 			d = Path(tmp)
-			args = SimpleNamespace(arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
+			args = SimpleNamespace(image=None, arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs",
 				package=["app-arch/lz4", "dev-libs/snowball-stemmer"])
 			args.repository.mkdir()
 			args.binpkgs.mkdir()
@@ -192,7 +202,7 @@ esac
 	def test_reject_unbounded_fixtures(self):
 		with tempfile.TemporaryDirectory() as tmp:
 			d = Path(tmp)
-			args = SimpleNamespace(arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs")
+			args = SimpleNamespace(image=None, arise=d / "arise", repository=d / "repo", binpkgs=d / "binpkgs")
 			args.arise.write_bytes(b"fixture")
 			args.repository.mkdir()
 			args.binpkgs.mkdir()
@@ -254,6 +264,163 @@ esac
 			with self.assertRaisesRegex(RuntimeError, "failed service"):
 				lab["confirm"](status + b"\r\nOPENRC-PASS\r\n", markers)
 
+	def test_image_layout(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			d = Path(tmp)
+			key = d / "login.pub"
+			key.write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\n")
+			args = SimpleNamespace(user="tester", hostname="server-1", image=d / "out",
+				authorized_key=key, stage3=d / "stage", package=None, allow_root_key=False)
+			info = dict(root_device="UUID="+FS, filesystem="ext4")
+			lab["image_settings"](args, info)
+			key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----")
+			with self.assertRaises(ValueError):
+				lab["login_key"](key)
+			key.write_bytes(args.login_key)
+			for change in (dict(encrypted=True), dict(logical_volume="vg/lv"), dict(root_device="/dev/vda"), dict(filesystem="xfs")):
+				with self.subTest(change=change), self.assertRaises(ValueError):
+					lab["image_settings"](args, info | change)
+			for user in ("root", "abc;reboot", "-h", "$(id)"):
+				with self.subTest(user=user), self.assertRaises(ValueError):
+					lab["image_settings"](SimpleNamespace(**(vars(args) | dict(user=user))), info)
+			args.image.mkdir()
+			with self.assertRaisesRegex(ValueError, "new image"):
+				lab["image_settings"](args, info)
+			for package in (False, True):
+				target = d / str(package)
+				tree = target / "tree"
+				tree.mkdir(parents=True)
+				args.package = ["app-arch/lz4"] if package else None
+				args.allow_root_key = package
+				disks = [target / name for name in ("root", "boot", "esp", "archive")]
+				if package:
+					disks.append(target / "work")
+				command = lab["image_install"](args, tree, disks, FS, "ABCD-1234")
+				subprocess.run(["sh", "-n"], input=command, text=True, check=True)
+				self.assertIn("> /dev/vdf" if package else "> /dev/vde", command)
+				self.assertEqual("--allow-root-key" in command, package)
+				self.assertEqual(disks[-1].name, "stage4.tar")
+
+	def test_stage4_login_and_identity(self):
+		args = SimpleNamespace(user="alex", login_key=b"public key\n", hostname="test", allow_root_key=False)
+		login = "home/alex/.ssh/authorized_keys"
+		root = "root/.ssh/authorized_keys"
+		required = {login: args.login_key, "etc/hostname": b"test\n", "etc/fstab": b"mounts",
+			"boot/efi/EFI/BOOT/BOOTX64.EFI": b"loader"}
+		with tempfile.TemporaryDirectory() as tmp:
+			path = Path(tmp) / "stage4.tar"
+
+			def check(entries):
+				with tarfile.open(path, "w") as archive:
+					for name, data in entries.items():
+						item = tarfile.TarInfo("./"+name)
+						item.size = len(data)
+						archive.addfile(item, io.BytesIO(data))
+				lab["trim_tar"](path, args)
+
+			check(required)
+			for unexpected in ("etc/machine-id", "etc/local.d/awaken.start", "awaken-lab/arise",
+					"etc/ssh/ssh_host_ed25519_key", root, login, "etc/hostname"):
+				with self.subTest(name=unexpected), self.assertRaises(ValueError):
+					check(required | {unexpected: b"unexpected"})
+			args.allow_root_key = True
+			with self.assertRaisesRegex(ValueError, "missing required"):
+				check(required)
+			check(required | {root: args.login_key})
+
+	def test_tar_disk_padding(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			path = Path(tmp) / "stage4.tar"
+			with tarfile.open(path, "w") as archive:
+				item = tarfile.TarInfo("last")
+				item.size = 1024
+				archive.addfile(item, io.BytesIO(bytes(1024)))
+			lab["trim_tar"](path)
+			self.assertEqual(path.stat().st_size, 512+1024+1024)
+			with tarfile.open(path) as archive:
+				self.assertEqual(archive.extractfile("last").read(), bytes(1024))
+			with path.open("r+b") as f:
+				f.truncate(512+1024+512)
+			with self.assertRaises(ValueError):
+				lab["trim_tar"](path)
+
+	@unittest.skipUnless(shutil.which("sfdisk"), "GPT test requires sfdisk")
+	def test_disk_layout(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			d = Path(tmp)
+			image = d / "gentoo.raw"
+			parts = [d / name for name in ("efi", "boot", "root")]
+			for index, part in enumerate(parts, 1):
+				part.write_bytes(bytes([index]) * (index << 20))
+			lab["assemble"](image, parts)
+			layout = json.loads(subprocess.check_output(["sfdisk", "--json", image]))["partitiontable"]
+			self.assertEqual(layout["label"], "gpt")
+			rows = layout["partitions"]
+			self.assertEqual(len(rows), 3)
+			self.assertEqual(rows[0]["type"].upper(), "C12A7328-F81F-11D2-BA4B-00A0C93EC93B")
+			with image.open("rb") as disk:
+				for row, part in zip(rows, parts):
+					disk.seek(row["start"] * 512)
+					self.assertEqual(disk.read(row["size"] * 512), part.read_bytes())
+			with self.assertRaises(FileExistsError):
+				lab["assemble"](image, parts)
+
+	def test_wait_for_dhcp(self):
+		# Use a shell function to advance virtual time on each sleep.
+		script = lab["WAIT_FOR_IPV4"] + """
+seconds=0
+sleep() { seconds=$((seconds+1)); }
+ip() { if [ "$seconds" -ge "$LEASE" ]; then echo "inet 10.0.2.15/24"; fi; }
+wait_for_ipv4
+status=$?
+echo "$seconds"
+exit "$status"
+"""
+		for delay, elapsed, status in ((0, 0, 0), (4, 4, 0), (29, 29, 0), (60, 30, 1)):
+			probe = subprocess.run(["sh", "-c", script], env=dict(LEASE=str(delay)), text=True, capture_output=True, timeout=5)
+			self.assertEqual(probe.returncode, status)
+			self.assertEqual(probe.stdout.splitlines()[-1], str(elapsed))
+			if status:
+				self.assertIn("No global IPv4", probe.stdout)
+
+	def test_publish_only_after_boot(self):
+		publish = lab["verify_and_publish"]
+		for scenario in ("failed boot", "late destination", "success"):
+			with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+				d = Path(tmp)
+				dest = d / "out"
+				args = SimpleNamespace(image=dest, firmware="firmware", package=["app-arch/lz4"])
+				artifacts = [d / "gentoo.raw", d / "stage4.tar"]
+				for path in artifacts:
+					path.write_bytes(path.name.encode())
+				def boot(args, disks, options, expected):
+					self.assertEqual(disks, [d / "trial.raw"])
+					self.assertIn(b"ARISE-PASS", expected)
+					self.assertIn("user,id=nic,restrict=on", options)
+					self.assertIn("virtio-net-pci,netdev=nic,romfile=", options)
+					if scenario == "failed boot":
+						lab["confirm"](b"MOUNTS-PASS\nOPENRC-PASS\n", expected)
+					if scenario == "late destination":
+						dest.mkdir()
+
+				with mock.patch.dict(publish.__globals__, vm=boot):
+					if scenario == "failed boot":
+						with self.assertRaisesRegex(RuntimeError, "NETWORK-PASS"):
+							publish(args, d, *artifacts, d / "trial.raw")
+						self.assertFalse(dest.exists())
+					elif scenario == "late destination":
+						with self.assertRaises(FileExistsError):
+							publish(args, d, *artifacts, d / "trial.raw")
+						self.assertEqual(list(dest.iterdir()), [])
+					else:
+						publish(args, d, *artifacts, d / "trial.raw")
+						self.assertEqual(dest.stat().st_mode & 0o777, 0o700)
+						sums = (dest / "SHA512SUMS").read_text().splitlines()
+						for path in artifacts:
+							data = (dest / path.name).read_bytes()
+							self.assertEqual(data, path.name.encode())
+							self.assertIn(hashlib.sha512(data).hexdigest()+"  "+path.name, sums)
+
 	def test_console(self):
 		program = 'print("Enter passphrase for /dev/vda: ", end="", flush=True); key = input(); '
 		with contextlib.redirect_stdout(io.StringIO()) as output:
@@ -261,6 +428,8 @@ esac
 			self.assertIn(b"unlocked", log)
 			with self.assertRaisesRegex(RuntimeError, "echoed"):
 				lab["console"]([sys.executable, "-c", program + 'print(key)'], True)
+			with self.assertRaisesRegex(RuntimeError, "QEMU exited with status 7"):
+				lab["console"]([sys.executable, "-c", "exit(7)"], False)
 			with self.assertRaisesRegex(RuntimeError, "prompt"):
 				lab["console"]([sys.executable, "-c", 'print("ROOT-PASS")'], True)
 		self.assertNotIn(lab["TEST_KEY"], output.getvalue())

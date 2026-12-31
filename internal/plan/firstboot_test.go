@@ -223,7 +223,7 @@ func TestBootDeploymentTemplates(t *testing.T) {
 				}
 				a := p.Tools.Stage
 				if loader != "grub-efi" {
-					if a != nil || p.Tools.Install != nil {
+					if a != nil || p.Tools.Install != nil || p.Tools.Guided != nil {
 						t.Fatal(p.Tools)
 					}
 					continue
@@ -238,6 +238,11 @@ func TestBootDeploymentTemplates(t *testing.T) {
 					if slices.Contains(a, flag) != want {
 						t.Fatal(c, flag, a)
 					}
+				}
+				g := p.Tools.Guided
+				if !slices.Contains(g, "--console-passwords") || !slices.Contains(g, "offline") ||
+					!slices.Contains(g, "--target") || slices.Contains(g, "--apply") || slices.Contains(g, "--allow-root-key") {
+					t.Fatal(p.Tools)
 				}
 				if !slices.Contains(p.Tools.Install, "--target") || slices.Contains(p.Tools.Install, "--apply") {
 					t.Fatal(p.Tools)

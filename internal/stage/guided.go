@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package stage
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/airencracken/awaken/internal/plan"
+	"golang.org/x/sys/unix"
+)
+
+type Settings struct {
+	Hostname  string `json:"hostname"`
+	User      string `json:"user"`
+	Network   string `json:"network"`
+	Console   bool   `json:"console_passwords"`
+	AllowRoot bool   `json:"allow_root_key"`
+	KeyFile   string `json:"-"`
+}
+
+type Guided struct {
+	Schema string `json:"schema"`
+	Settings
+	KeyID   string       `json:"ssh_fingerprint,omitempty"`
+	Fstab   string       `json:"fstab"`
+	Boot    Installation `json:"boot"`
+	Applied bool         `json:"applied"`
+}
+
+func (s Settings) validate() error {
+	if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`).MatchString(s.Hostname) || s.Hostname == "localhost" {
+		return errors.New("choose a lowercase hostname of up to 63 characters")
+	}
+	if !regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,30}$`).MatchString(s.User) || s.User == "root" {
+		return errors.New("choose a new non-root login name")
+	}
+	if s.Network != "offline" && s.Network != "dhcp" {
+		return errors.New("choose --network offline or dhcp")
+	}
+	if s.KeyFile != "" && s.Network != "dhcp" || s.KeyFile == "" && s.AllowRoot {
+		return errors.New("SSH access needs --network dhcp and --authorized-key")
+	}
+	if !s.Console && s.KeyFile == "" {
+		return errors.New("choose --console-passwords or supply --authorized-key for SSH login")
+	}
+	return nil
+}
+
+// Accept one plain OpenSSH Ed25519 public key. Discard comments and never
+// pass key options, private material or arbitrary text to the target.
+func publicKey(b []byte) (string, string, error) {
+	line := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	fields := strings.Fields(line)
+	if len(fields) >= 2 && fields[0] == "ssh-ed25519" && !strings.ContainsAny(line, "\n\r\x00") {
+		raw, err := base64.StdEncoding.Strict().DecodeString(fields[1])
+		if err == nil && len(raw) == 51 && bytes.HasPrefix(raw, []byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20")) {
+			hash := sha256.Sum256(raw)
+			return "ssh-ed25519 " + fields[1], "SHA256:" + base64.RawStdEncoding.EncodeToString(hash[:]), nil
+		}
+	}
+	return "", "", errors.New("supply one plain ssh-ed25519 public key")
+}
+
+var fatID = regexp.MustCompile(`^[a-fA-F0-9]{4}-[a-fA-F0-9]{4}$`)
+
+func mountedFstab(mounts []plan.Mount, subvol string) (string, error) {
+	const dir = "/dev/disk/by-uuid"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	ids := map[string]string{}
+	for _, e := range entries {
+		if !uuid.MatchString(e.Name()) && !fatID.MatchString(e.Name()) {
+			continue
+		}
+		dev, err := blockID(filepath.Join(dir, e.Name()))
+		if err == nil {
+			if _, ok := ids[dev]; ok {
+				ids[dev] = ""
+			} else {
+				ids[dev] = e.Name()
+			}
+		}
+	}
+	return fstab(mounts, subvol, ids, blockID)
+}
+
+func fstab(mounts []plan.Mount, subvol string, ids map[string]string, lookup func(string) (string, error)) (string, error) {
+	if len(mounts) != 3 || subvol != "" && !subvolume.MatchString(subvol) {
+		return "", errors.New("invalid mount layout")
+	}
+	var b strings.Builder
+	used := map[string]bool{}
+	for i, m := range mounts {
+		dev, err := lookup(m.Source)
+		if err != nil || ids[dev] == "" || used[dev] || (i < 2 && !uuid.MatchString(ids[dev])) || (i == 2 && !fatID.MatchString(ids[dev])) {
+			return "", fmt.Errorf("need a unique filesystem UUID for %q in /dev/disk/by-uuid", m.Path)
+		}
+		used[dev] = true
+		opts := "defaults"
+		if i == 0 && subvol != "" {
+			opts += ",subvol=" + subvol
+		}
+		if i == 2 {
+			opts = "umask=0077"
+		}
+		fmt.Fprintf(&b, "UUID=%s %s %s %s 0 0\n", ids[dev], []string{"/", "/boot", "/boot/efi"}[i], m.Filesystem, opts)
+	}
+	return b.String(), nil
+}
+
+func fresh(root *os.Root, s Settings) error {
+	absent := []string{
+		"etc/hostname", "etc/fstab.awaken-new", "etc/fstab.awaken-original", "home/" + s.User, "etc/machine-id", "root/.ssh",
+		"etc/runlevels/default/sshd", "etc/runlevels/default/dhcpcd", "etc/ssh/sshd_config.d/00-awaken.conf",
+	}
+	for _, name := range absent {
+		if _, err := root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("expected a fresh stage3, inspect %q before continuing", name)
+		}
+	}
+	files := []string{"etc/gentoo-release", "etc/passwd", "etc/fstab", "etc/init.d/hostname", "usr/sbin/useradd"}
+	if s.Network == "dhcp" {
+		files = append(files, "etc/init.d/dhcpcd")
+	}
+	if s.KeyFile != "" {
+		files = append(files, "etc/init.d/sshd", "etc/ssh/sshd_config")
+	}
+	for _, name := range files {
+		fi, err := root.Lstat(name)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4<<20 {
+			return fmt.Errorf("expected a regular stage3 file at %q", name)
+		}
+	}
+	tab, err := root.ReadFile("etc/fstab")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(string(tab), "\n") {
+		if v := strings.TrimSpace(line); v != "" && !strings.HasPrefix(v, "#") {
+			return errors.New("refusing to replace active fstab entries")
+		}
+	}
+	passwd, err := root.ReadFile("etc/passwd")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(string(passwd), "\n") {
+		if strings.HasPrefix(line, s.User+":") || strings.Contains(line, ":/home/") {
+			return errors.New("existing login found, use a fresh stage3")
+		}
+	}
+	if s.KeyFile != "" {
+		config, err := root.ReadFile("etc/ssh/sshd_config")
+		// OpenSSH uses the first value of many options. An earlier directive
+		// or Match block could silently override the reviewed login policy.
+		if err != nil {
+			return err
+		}
+		first := ""
+		for line := range strings.SplitSeq(string(config), "\n") {
+			if v := strings.TrimSpace(line); v != "" && !strings.HasPrefix(v, "#") {
+				first = v
+				break
+			}
+		}
+		if !regexp.MustCompile(`^Include[ \t]+("/etc/ssh/sshd_config\.d/\*\.conf"|/etc/ssh/sshd_config\.d/\*\.conf)$`).MatchString(first) {
+			return errors.New("expected the Gentoo sshd_config.d include before any SSH settings")
+		}
+		dropins, err := root.Open("etc/ssh/sshd_config.d")
+		if err != nil {
+			return err
+		}
+		names, err := dropins.Readdirnames(-1)
+		dropins.Close()
+		if err != nil {
+			return err
+		}
+		for _, file := range names {
+			if strings.HasSuffix(file, ".conf") && file < "00-awaken.conf" {
+				return fmt.Errorf("SSH settings in %q would precede the new login policy", file)
+			}
+		}
+		ssh, err := root.Open("etc/ssh")
+		if err != nil {
+			return err
+		}
+		defer ssh.Close()
+		files, err := ssh.Readdirnames(-1)
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if strings.HasPrefix(file, "ssh_host_") {
+				return errors.New("refusing to reuse SSH host keys")
+			}
+		}
+	}
+	return nil
+}
+
+// Run the trusted stage's own account tools. All operator values are positional
+// arguments. passwd reads directly from the terminal, outside the report.
+const configure = `
+umask 077
+set -C
+name=$1
+host=$2
+net=$3
+key=$4
+access=$5
+console=$6
+fstab=$7
+test -x /sbin/init && test -x /bin/bash && test -x /usr/sbin/useradd || exit 1
+if [[ $net == dhcp ]]; then test -x /etc/init.d/dhcpcd || exit 1; fi
+if [[ -n $key ]]; then
+	test -x /etc/init.d/sshd && test -d /etc/ssh/sshd_config.d || exit 1
+fi
+useradd -m -U -s /bin/bash -G wheel "$name" || exit 1
+if [[ $console == true ]]; then
+	echo "Set the local password for $name" >&2
+	passwd "$name" || exit 1
+	echo "Set the local root password" >&2
+	passwd root || exit 1
+fi
+if [[ -n $key ]]; then
+	install -d -m 0700 -o "$name" -g "$name" "/home/$name/.ssh" &&
+	printf '%s\n' "$key" > "/home/$name/.ssh/authorized_keys" &&
+	chown "$name:$name" "/home/$name/.ssh/authorized_keys" || exit 1
+	if [[ $access == prohibit-password ]]; then
+		install -d -m 0700 /root/.ssh && printf '%s\n' "$key" > /root/.ssh/authorized_keys || exit 1
+	fi
+	printf 'AuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin %s\n' "$access" > /etc/ssh/sshd_config.d/00-awaken.conf &&
+	ln -s /etc/init.d/sshd /etc/runlevels/default/sshd || exit 1
+fi
+if [[ $net == dhcp ]]; then
+	ln -s /etc/init.d/dhcpcd /etc/runlevels/default/dhcpcd || exit 1
+fi
+umask 022
+printf '%s\n' "$host" > /etc/hostname &&
+printf '%s' "$fstab" > /etc/fstab.awaken-new &&
+ln /etc/fstab /etc/fstab.awaken-original &&
+mv -T /etc/fstab.awaken-new /etc/fstab
+`
+
+func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guided, diag io.Writer) (Guided, error) {
+	r := Guided{Schema: "awaken.install/v1", Settings: s}
+	if err := s.validate(); err != nil {
+		return r, err
+	}
+	key := ""
+	if s.KeyFile != "" {
+		file, err := os.OpenFile(s.KeyFile, os.O_RDONLY|unix.O_NONBLOCK, 0)
+		if err != nil {
+			return r, err
+		}
+		defer file.Close()
+		if fi, e := file.Stat(); e != nil || !fi.Mode().IsRegular() {
+			return r, errors.New("supply a regular public key file")
+		}
+		data, err := io.ReadAll(io.LimitReader(file, 4097))
+		if err != nil || len(data) > 4096 {
+			return r, errors.New("expected a small SSH public key file")
+		}
+		key, r.KeyID, err = publicKey(data)
+		if err != nil {
+			return r, err
+		}
+	}
+	var err error
+	r.Boot, err = Install(ctx, from, target, nil)
+	if err != nil {
+		return r, err
+	}
+	if err = plan.CheckInstallMounts(target, r.Boot.Mounts); err != nil {
+		return r, err
+	}
+	r.Fstab, err = mountedFstab(r.Boot.Mounts, r.Boot.Subvol)
+	if err != nil {
+		return r, err
+	}
+	base, err := openParent(r.Boot.Mounts[0], "", false)
+	if err != nil {
+		return r, err
+	}
+	defer base.Close()
+	if reviewed != nil {
+		if err := unix.Flock(int(base.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			return r, fmt.Errorf("cannot lock the installation root: %w", err)
+		}
+	}
+	path := fmt.Sprintf("/proc/self/fd/%d", base.Fd())
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return r, err
+	}
+	defer root.Close()
+	if err = fresh(root, s); err != nil {
+		return r, err
+	}
+	if reviewed == nil {
+		return r, nil
+	}
+	if !reflect.DeepEqual(*reviewed, r) {
+		return r, errors.New("the reviewed installation changed, preview again")
+	}
+	access := "no"
+	if s.AllowRoot {
+		access = "prohibit-password"
+	}
+	cmd := exec.CommandContext(ctx, "/bin/bash", "--noprofile", "--norc", "-c", configure, "awaken", s.User, s.Hostname, s.Network, key, access, fmt.Sprint(s.Console), r.Fstab)
+	cmd.Dir = "/"
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: path}
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C"}
+	cmd.Stdout, cmd.Stderr = diag, diag
+	if s.Console {
+		cmd.Stdin = os.Stdin
+	}
+	if err = cmd.Run(); err != nil {
+		return r, fmt.Errorf("target setup failed and may be partial. Inspect accounts and fstab before retrying: %w", err)
+	}
+	r.Boot, err = Install(ctx, from, target, &reviewed.Boot)
+	if err != nil {
+		return r, fmt.Errorf("target configured but boot publication failed. Inspect with awaken kernel install before rebooting: %w", err)
+	}
+	r.Applied = true
+	return r, nil
+}

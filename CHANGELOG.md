@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Finish a mounted OpenRC stage3 with `awaken install`. Preview UUID
+  mounts, a wheel account, optional DHCP and key-only SSH, and the boot
+  bundle in text, JSON, or the terminal review.
+- Export a single-disk UEFI image and a matching pre-boot stage4 archive
+  from the QEMU rehearsal with `--image`. Check a separate test boot
+  before publishing either artifact.
+
 - Check the actual LUKS and LVM layers before publishing boot files. Rehearse
   plain, encrypted, and linear LVM roots on ext4, XFS, or Btrfs in QEMU.
 - Boot a verified amd64 OpenRC stage3 in the disposable rehearsal guest.

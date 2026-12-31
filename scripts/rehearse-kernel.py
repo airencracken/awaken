@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Install and boot a trusted test bundle on disposable VM disks."""
+"""Rehearse a trusted Gentoo install in QEMU or export a tested UEFI disk and stage4."""
 import argparse
+import base64
+import ctypes
 import hashlib
 import json
 import lzma
@@ -11,6 +13,7 @@ import select
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import uuid
@@ -55,8 +58,11 @@ def console(cmd, unlock, timeout=150):
 					guest.stdin.write(TEST_KEY.encode() + b"\n")
 					guest.stdin.flush()
 					answered = True
-			if guest.wait(timeout=max(1, deadline - time.monotonic())) or unlock and not answered:
-				raise RuntimeError("QEMU failed or the expected unlock prompt was missing")
+			status = guest.wait(timeout=max(1, deadline - time.monotonic()))
+			if status:
+				raise RuntimeError(f"QEMU exited with status {status}")
+			if unlock and not answered:
+				raise RuntimeError("the expected unlock prompt was missing")
 		finally:
 			if guest.poll() is None:
 				guest.kill()
@@ -259,11 +265,12 @@ for cp in "${packages[@]}"; do
 		*) exit 1 ;;
 	esac
 done
+db=(DB_OPTIONS)
 opts=(--jobs 1 --usepkgonly --binpkg-respect-use)
-./arise index &&
-./arise "${opts[@]}" --pretend --save-plan /awaken-lab/plan.json install "${packages[@]}" &&
-./arise "${opts[@]}" --approve-plan /awaken-lab/plan.json install "${packages[@]}"
-""")
+./arise "${db[@]}" index &&
+./arise "${db[@]}" "${opts[@]}" --pretend --save-plan /awaken-lab/plan.json install "${packages[@]}" &&
+./arise "${db[@]}" "${opts[@]}" --approve-plan /awaken-lab/plan.json install "${packages[@]}"
+""".replace("DB_OPTIONS", "--db /var/tmp/arise/index" if args.image else ""))
 	write(lab / "verify", """#!/bin/sh
 cd /awaken-lab || exit 1
 [ -s packages ] || exit 1
@@ -275,12 +282,26 @@ while read -r cp; do
 done < packages
 echo ARISE-PASS
 """)
+	setup = """cp -R /media/awaken-lab /mnt/ &&
+	cp -R /media/gentoo /mnt/var/db/repos/ &&
+	cp -R /media/binpkgs/. /mnt/var/cache/binpkgs/"""
+	cleanup = "true"
+	if args.image:
+		# Keep the partial repository, local cache, and privileged test binary
+		# out of the published filesystem. Use the disposable work volume.
+		setup = """mkdir /mnt/awaken-lab /mnt/var/db/repos/gentoo &&
+	mount -t tmpfs tmpfs /mnt/awaken-lab &&
+	cp -R /media/awaken-lab/. /mnt/awaken-lab/ &&
+	mount -o bind /media/gentoo /mnt/var/db/repos/gentoo &&
+	mount -o bind /media/binpkgs /mnt/var/cache/binpkgs"""
+		cleanup = """umount /mnt/var/cache/binpkgs &&
+	umount /mnt/var/db/repos/gentoo &&
+	umount /mnt/awaken-lab &&
+	rmdir /mnt/awaken-lab /mnt/var/db/repos/gentoo"""
 	return f"""! test -e /mnt/awaken-lab &&
 	! test -e /mnt/var/db/repos/gentoo &&
-	cp -R /media/awaken-lab /mnt/ &&
 	mkdir -p /mnt/var/db/repos /mnt/var/cache/binpkgs &&
-	cp -R /media/gentoo /mnt/var/db/repos/ &&
-	cp -R /media/binpkgs/. /mnt/var/cache/binpkgs/ &&
+	{setup} &&
 	mkdir -p /mnt/var/tmp/arise &&
 	mount -t ext4 {work_drive} /mnt/var/tmp/arise &&
 	ln -s /proc/self/fd /dev/fd &&
@@ -290,8 +311,23 @@ echo ARISE-PASS
 	mount -t tmpfs tmpfs /mnt/run &&
 	chroot /mnt /bin/bash /awaken-lab/install &&
 	umount /mnt/run && umount /mnt/sys && umount /mnt/proc && umount /mnt/dev &&
+	{cleanup} &&
 	umount /mnt/var/tmp/arise &&
 	echo PROVISION-PASS"""
+
+
+# OpenRC can start local.d while dhcpcd is still acquiring a lease.
+WAIT_FOR_IPV4 = """wait_for_ipv4() {
+	tries=0
+	while [ "$tries" -lt 30 ]; do
+		ip -4 addr show scope global | grep 'inet ' && return 0
+		sleep 1 || return 1
+		tries=$((tries+1))
+	done
+	echo "No global IPv4 address after 30 seconds. Check VirtIO network support and DHCP."
+	return 1
+}
+"""
 
 
 def stage3_guest(d, args, disks, tree, info, uid, boot_id, esp_id):
@@ -315,6 +351,15 @@ def stage3_guest(d, args, disks, tree, info, uid, boot_id, esp_id):
 		disks.append(d / "work.raw")
 		run("mke2fs", "-q", "-t", "ext4", disks[-1], "2048M")
 	fs = info["filesystem"]
+	if args.image:
+		verify = f"""[ "$(hostname)" = "{args.hostname}" ] &&
+	id {args.user} &&
+	[ -s /home/{args.user}/.ssh/authorized_keys ] &&
+	rc-service sshd status &&
+	rc-service dhcpcd status &&
+	wait_for_ipv4 &&
+	echo NETWORK-PASS &&
+	{verify}"""
 	(tree / "fstab").write_text(fstab(info, uid, boot_id, esp_id))
 	write(tree / "verify.start", f"""#!/bin/sh
 exec >/dev/console 2>&1
@@ -325,7 +370,7 @@ check_mount() {{
 	echo "Expected $1 on UUID=$2, found ${{actual:-no mounted filesystem with a readable UUID}}"
 	return 1
 }}
-if check_mount / {uid} && check_mount /boot {boot_id} && check_mount /boot/efi {esp_id} &&
+{WAIT_FOR_IPV4 if args.image else ""}if check_mount / {uid} && check_mount /boot {boot_id} && check_mount /boot/efi {esp_id} &&
 	[ -s /boot/awaken-*/linux ] && [ -s /boot/efi/EFI/BOOT/BOOTX64.EFI ] &&
 	echo MOUNTS-PASS &&
 	{verify} &&
@@ -338,6 +383,7 @@ fi
 sync
 /sbin/reboot -f
 """)
+	finish = "true" if args.image else "cp /fstab /mnt/etc/fstab && cp /verify.start /mnt/etc/local.d/awaken.start"
 	return f"""mkdir /media &&
 	mount -t ext4 -o ro {drive} /media &&
 	{{ [ ! -d /mnt/lost+found ] || rmdir /mnt/lost+found; }} &&
@@ -348,9 +394,166 @@ sync
 	{provision} &&
 	umount /media &&
 	test -x /mnt/sbin/init && test -f /mnt/etc/init.d/local &&
-	cp /fstab /mnt/etc/fstab &&
-	cp /verify.start /mnt/etc/local.d/awaken.start &&
+	{finish} &&
 	echo STAGE3-PASS"""
+
+
+def login_key(path):
+	# Never put a private key or options in the installer initramfs.
+	if not path.is_file():
+		raise ValueError("supply a regular SSH public key file")
+	with path.open("rb") as f:
+		data = f.read(4097)
+	lines = data.splitlines()
+	if len(data) <= 4096 and len(lines) == 1:
+		fields = lines[0].split()
+		if len(fields) >= 2 and fields[0] == b"ssh-ed25519":
+			raw = base64.b64decode(fields[1], validate=True)
+			if len(raw) == 51 and raw.startswith(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"):
+				return b"ssh-ed25519 " + fields[1] + b"\n"
+	raise ValueError("supply one plain Ed25519 public key")
+
+
+def image_settings(args, info):
+	if not args.stage3 or not args.user or not args.hostname or not args.authorized_key:
+		raise ValueError("--image needs --stage3, --hostname, --user, and --authorized-key")
+	if (info.get("filesystem") != "ext4" or info.get("encrypted") or info.get("logical_volume")
+			or not info.get("root_device", "").startswith("UUID=")):
+		raise ValueError("image export needs a plain ext4 bundle with a filesystem UUID")
+	if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", args.user) or args.user == "root":
+		raise ValueError("choose a new non-root login")
+	if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", args.hostname) or args.hostname == "localhost":
+		raise ValueError("choose a lowercase hostname")
+	args.login_key = login_key(args.authorized_key)
+	if os.path.lexists(args.image) or not args.image.parent.is_dir():
+		raise ValueError("choose a new image directory under an existing directory")
+
+
+def image_install(args, tree, disks, boot_id, esp_id):
+	# The tar disk follows the archive and optional package workspace.
+	if len(disks) != (5 if args.package else 4):
+		raise ValueError("unexpected image disk layout")
+	output = "/dev/vdf" if args.package else "/dev/vde"
+	disks.append(tree.parent / "stage4.tar")
+	with disks[-1].open("xb") as dst:
+		dst.truncate(3 << 30)
+	(tree / "login.pub").write_bytes(args.login_key)
+	cmd = (f"awaken install --target /mnt --from /bundle --user {args.user} --hostname {args.hostname}"
+		" --network dhcp --authorized-key /login.pub")
+	if args.allow_root_key:
+		cmd += " --allow-root-key"
+	return f"""ln -s /dev/vdb /dev/disk/by-uuid/{boot_id} &&
+	ln -s /dev/vdc /dev/disk/by-uuid/{esp_id} &&
+	{cmd} &&
+	{cmd} --apply &&
+	test ! -e /mnt/etc/local.d/awaken.start &&
+	test ! -e /mnt/etc/machine-id &&
+	chroot /mnt /usr/bin/tar --numeric-owner --acls --xattrs -cpf - . > {output} &&
+	echo STAGE4-PASS"""
+
+
+def assemble(image, parts):
+	"""Build a new GPT file without loop devices, host mounts, or root."""
+	mib = 1 << 20
+	sizes = [p.stat().st_size for p in parts]
+	if len(parts) != 3 or any(size % mib or not size for size in sizes):
+		raise ValueError("expected three MiB-aligned partitions")
+	with image.open("xb") as out:
+		out.truncate(sum(sizes) + 2*mib)
+	layout = "label: gpt\nunit: sectors\n"
+	offset = mib
+	for kind, size in zip(("U", "L", "L"), sizes):
+		layout += f"start={offset//512},size={size//512},type={kind}\n"
+		offset += size
+	run("sfdisk", "--quiet", "--no-reread", "--no-tell-kernel", image, input=layout, text=True)
+	with image.open("r+b") as out:
+		out.seek(mib)
+		for part in parts:
+			with part.open("rb") as src:
+				shutil.copyfileobj(src, out, mib)
+	run("sfdisk", "--verify", image)
+
+
+def trim_tar(path, args=None):
+	required = {}
+	if args:
+		required = {
+			"etc/hostname": (args.hostname+"\n").encode(),
+			f"home/{args.user}/.ssh/authorized_keys": args.login_key,
+			"boot/efi/EFI/BOOT/BOOTX64.EFI": None,
+			"etc/fstab": None,
+		}
+		if args.allow_root_key:
+			required["root/.ssh/authorized_keys"] = args.login_key
+
+	# The guest wrote to a fixed-size zeroed disk. Follow tar headers so that
+	# trailing zeros inside the last member remain part of that file.
+	with tarfile.open(path, mode="r:") as archive:
+		for member in archive:
+			if not args:
+				continue
+			name = member.name.removeprefix("./")
+			if (name in ("etc/machine-id", "etc/local.d/awaken.start", "awaken-lab")
+					or name.startswith(("etc/ssh/ssh_host_", "awaken-lab/"))
+					or name.endswith("/authorized_keys") and name not in required):
+				raise ValueError(f"unexpected identity or test file in stage4: {name!r}")
+			if name in required:
+				expected = required.pop(name)
+				if not member.isfile() or not member.size:
+					raise ValueError(f"invalid stage4 file: {name!r}")
+				if expected is not None and (member.size != len(expected) or archive.extractfile(member).read() != expected):
+					raise ValueError(f"stage4 login settings do not match: {name!r}")
+		if required:
+			raise ValueError(f"missing required stage4 files: {sorted(required)}")
+		end = archive.offset
+	with path.open("r+b") as raw:
+		raw.seek(end)
+		if not end or raw.read(1024) != bytes(1024):
+			raise ValueError("incomplete stage4 export")
+		raw.truncate(end + 1024)
+
+
+def export_image(args, d, tree, disks):
+	root, boot, esp, *_, stage = disks
+	trim_tar(stage, args)
+	image = d / "gentoo.raw"
+	assemble(image, [esp, boot, root])
+	# Only the separate boot test receives the shutdown hook. The two outputs
+	# remain unbooted and have no test services or generated SSH host keys.
+	def inject(command):
+		run("debugfs", "-w", "-R", command, "root.raw", cwd=d)
+
+	inject("write tree/verify.start /etc/local.d/awaken.start")
+	if args.package:
+		inject("mkdir /awaken-lab")
+		for name in ("arise", "packages", "verify"):
+			inject(f"write incoming/awaken-lab/{name} /awaken-lab/{name}")
+	trial = d / "trial.raw"
+	assemble(trial, [esp, boot, root])
+	verify_and_publish(args, d, image, stage, trial)
+
+
+def verify_and_publish(args, d, image, stage, trial):
+	# Boot from disk. No optional PXE ROM or access to the external network.
+	checks = [b"MOUNTS-PASS", b"NETWORK-PASS", b"OPENRC-PASS"]
+	if args.package:
+		checks.append(b"ARISE-PASS")
+	vm(args, [trial], ["-bios", args.firmware, "-boot", "order=c,strict=on",
+		"-netdev", "user,id=nic,restrict=on", "-device", "virtio-net-pci,netdev=nic,romfile="],
+		checks)
+	result = d / "result"
+	result.mkdir(mode=0o700)
+	with (result / "SHA512SUMS").open("x") as sums:
+		for artifact in (image, stage):
+			artifact.chmod(0o600)
+			with artifact.open("rb") as src:
+				print(hashlib.file_digest(src, "sha512").hexdigest(), " "+artifact.name, file=sums)
+			artifact.rename(result / artifact.name)
+	# Publish only a complete, tested pair on the destination filesystem.
+	libc = ctypes.CDLL(None, use_errno=True)
+	if libc.renameat2(-100, os.fsencode(result), -100, os.fsencode(args.image), 1):
+		raise OSError(ctypes.get_errno(), "cannot publish new image directory")
+	print("Created gentoo.raw, stage4.tar, and SHA512SUMS in", args.image)
 
 
 def main():
@@ -365,6 +568,11 @@ def main():
 	parser.add_argument("--repository", type=Path, help="small trusted Gentoo repository with the target profile")
 	parser.add_argument("--binpkgs", type=Path, help="trusted local binary package cache for the target")
 	parser.add_argument("--package", action="append", type=package_name, help="new category/package to install and check after boot")
+	parser.add_argument("--image", type=Path, help="export a new GPT image and pre-boot stage4 directory")
+	parser.add_argument("--user", help="new wheel account for the image")
+	parser.add_argument("--hostname", help="lowercase hostname for the image")
+	parser.add_argument("--authorized-key", type=Path, help="one Ed25519 public key for SSH with DHCP")
+	parser.add_argument("--allow-root-key", action="store_true", help="also authorize this key for root SSH in the image")
 	parser.add_argument("--qemu", default="qemu-system-x86_64")
 	parser.add_argument("--rom-dir")
 	parser.add_argument("--bios")
@@ -376,8 +584,12 @@ def main():
 		parser.error("use --arise, --repository, --binpkgs and --package together with --stage3")
 	info = json.loads((args.bundle / "awaken.json").read_text())
 	try:
+		if args.image:
+			image_settings(args, info)
+		elif any((args.user, args.hostname, args.authorized_key, args.allow_root_key)):
+			parser.error("login settings require --image")
 		fs_uuid, setup = storage(info, bool(args.stage3))
-	except (ValueError, KeyError, TypeError, AttributeError) as error:
+	except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
 		parser.error(str(error))
 	required = []
 	if info.get("encrypted"):
@@ -391,9 +603,9 @@ def main():
 			parser.error(f"supply a static --{tool} to prepare this guest")
 	fs = info["filesystem"]
 	mapped = info.get("logical_volume") or info.get("encrypted")
-	with tempfile.TemporaryDirectory(prefix="awaken-rehearsal-") as tmp:
+	with tempfile.TemporaryDirectory(prefix="awaken-rehearsal-", dir=args.image.absolute().parent if args.image else None) as tmp:
 		d = Path(tmp)
-		if "," in tmp:
+		if "," in tmp or "\n" in tmp:
 			parser.error("choose a TMPDIR without commas")
 		tree = d / "tree"
 		for name in ("bin", "sbin", "usr/bin", "etc", "dev", "sys", "proc", "run", "boot", "mnt", "tmp"):
@@ -408,6 +620,8 @@ def main():
 		# A mapped seed must fit inside the LV. Keep encrypted copies small in TCG.
 		seed_mib = {"ext4": 80, "btrfs": 160, "xfs": 384}[fs]
 		sizes = (2560, 192, 192, 2048) if args.stage3 else (512, 192, 192, seed_mib)
+		if args.image:
+			sizes = (4096, 192, 192)
 		for image, size in zip(disks, sizes):
 			with image.open("xb") as f:
 				f.truncate(size << 20)
@@ -448,6 +662,12 @@ def main():
 			wrong = dict(info)
 			del wrong["subvolume"]
 			(tree / "top.json").write_text(json.dumps(wrong))
+		install_boot = """awaken kernel install --from /bundle --target /mnt --json &&
+	awaken kernel install --from /bundle --target /mnt --apply &&
+	! awaken kernel install --from /bundle --target /mnt --apply"""
+		if args.image:
+			install_boot = image_install(args, tree, disks, boot_id, esp_id)
+			checks.append(b"STAGE4-PASS")
 		checks.append(b"INSTALL-PASS")
 		shutil.copyfile(args.awaken, tree / "bin/awaken")
 		(tree / "bin/awaken").chmod(0o755)
@@ -475,14 +695,12 @@ install_guest() {
 	$bb mount -t vfat /dev/vdc /mnt/boot/efi &&
 	check_mismatch /wrong.json STACK-REJECT-PASS &&
 	check_mismatch /top.json SUBVOL-REJECT-PASS &&
-	awaken kernel install --from /bundle --target /mnt --json &&
-	awaken kernel install --from /bundle --target /mnt --apply &&
-	! awaken kernel install --from /bundle --target /mnt --apply &&
+	INSTALL_BOOT &&
 	$bb sync && $bb umount /mnt/boot/efi && $bb umount /mnt/boot && $bb umount /mnt
 }
 if install_guest; then echo INSTALL-PASS; fi
 $bb reboot -f
-""".replace("POPULATE_ROOT", populate).replace("STORAGE_SETUP", setup))
+""".replace("POPULATE_ROOT", populate).replace("INSTALL_BOOT", install_boot).replace("STORAGE_SETUP", setup))
 		archive = d / "installer.cpio"
 		names = [str(p.relative_to(tree)) for p in sorted(tree.rglob("*"))]
 		with archive.open("xb") as f:
@@ -492,6 +710,8 @@ $bb reboot -f
 		vm(args, disks,
 			(["-bios", args.bios] if args.bios else []) + ["-kernel", args.bundle / info["boot"] / "linux", "-initrd", archive,
 			"-append", "console=ttyS0,115200 rdinit=/init reboot=k panic=1"], checks)
+		if args.image:
+			return export_image(args, d, tree, disks)
 		# Keep /dev/vda stable and let Linux see both boot disks even without ATA.
 		boot_checks = [b"ROOT-PASS"]
 		if args.stage3:

@@ -191,3 +191,36 @@ func bootMounts(base string, mounts []Mount, used map[string]bool) ([]Mount, err
 	}
 	return result, nil
 }
+
+// CheckInstallMounts keeps account and configuration writes off unrelated
+// filesystems, including bind mounts over /etc or /home.
+func CheckInstallMounts(base string, reviewed []Mount) error {
+	t, err := inspectTarget(base)
+	if err != nil {
+		return err
+	}
+	return checkInstallMounts(t, reviewed)
+}
+
+func checkInstallMounts(t Target, reviewed []Mount) error {
+	if len(reviewed) != 3 || t.Mount == nil || *t.Mount != reviewed[0] {
+		return errors.New("root mount changed since review")
+	}
+	seen := map[int]bool{}
+	for _, m := range t.Nested {
+		if m == reviewed[1] || m == reviewed[2] {
+			seen[m.ID] = true
+			continue
+		}
+		// A chroot may already have the live environment's virtual filesystems.
+		rel := strings.TrimPrefix(m.Path, t.Path+"/")
+		top, _, _ := strings.Cut(rel, "/")
+		if top != "dev" && top != "proc" && top != "sys" && top != "run" {
+			return fmt.Errorf("unexpected mount at %q. Unmount it before configuring the new system", m.Path)
+		}
+	}
+	if len(seen) != 2 {
+		return errors.New("boot mounts changed since review")
+	}
+	return nil
+}

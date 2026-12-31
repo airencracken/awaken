@@ -214,8 +214,12 @@ func renderBoot(p plan.FirstBoot, page int) string {
 				fmt.Fprintln(&b, "  For a Btrfs subvolume, add --subvol NAME to the stage command.")
 			}
 			fmt.Fprintln(&b, "  "+command(p.Tools.Stage))
+			fmt.Fprintln(&b, "  Add --apply after review to stage the bundle, then choose one install path.")
+			fmt.Fprintln(&b, "  Fresh OpenRC stage3 with console login and UUID mounts (use --network dhcp for Ethernet)")
+			fmt.Fprintln(&b, "  "+command(p.Tools.Guided))
+			fmt.Fprintln(&b, "  Boot files only, keeping existing accounts and fstab")
 			fmt.Fprintln(&b, "  "+command(p.Tools.Install))
-			fmt.Fprintln(&b, "  Add --apply to each step after reviewing it. Existing fallback loaders are preserved.")
+			fmt.Fprintln(&b, "  Review your chosen install, then add --apply. Existing fallback loaders are preserved.")
 		} else {
 			fmt.Fprintln(&b, "  Plan only. Install this bootloader separately. Awaken currently installs GRUB UEFI only.")
 		}

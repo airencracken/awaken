@@ -86,3 +86,22 @@ func TestBootMountRequirements(t *testing.T) {
 		t.Fatal("running root allowed")
 	}
 }
+
+func TestInstallMountBoundary(t *testing.T) {
+	m := []Mount{{ID: 5, Path: "/mnt"}, {ID: 7, Path: "/mnt/boot"}, {ID: 9, Path: "/mnt/boot/efi"}}
+	target := Target{Path: "/mnt", Mount: &m[0], Nested: append([]Mount{}, m[1:]...)}
+	if err := checkInstallMounts(target, m); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"etc", "home", "var/lib", "device", "boot/efi/EFI"} {
+		cur := target
+		cur.Nested = append(cur.Nested, Mount{ID: 10, Path: "/mnt/" + path})
+		if checkInstallMounts(cur, m) == nil {
+			t.Errorf("accepted %s", path)
+		}
+	}
+	target.Nested = target.Nested[:1]
+	if checkInstallMounts(target, m) == nil {
+		t.Fatal("missing ESP")
+	}
+}

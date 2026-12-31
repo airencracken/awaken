@@ -28,7 +28,7 @@ func TestFirstBootCLI(t *testing.T) {
 		}
 	}
 	text := call(0, "--session", "x-no-elogind")
-	for _, s := range []string{"Read-only", "LUKS2 (AES-XTS) -> LVM PV", "'sys-fs/lvm2[lvm]'", "After login", "'x11-base/xorg-server[xorg,-elogind,-systemd]'"} {
+	for _, s := range []string{"Read-only", "awaken install --from", "--network offline --console-passwords", "awaken kernel install --from", "LUKS2 (AES-XTS) -> LVM PV", "'sys-fs/lvm2[lvm]'", "After login", "'x11-base/xorg-server[xorg,-elogind,-systemd]'"} {
 		if !strings.Contains(text, s) {
 			t.Fatal(text)
 		}

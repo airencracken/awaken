@@ -36,7 +36,7 @@ var views = []string{"Summary", "Target", "Archive", "Next steps"}
 
 func (s *screen) tabs() []string {
 	if s.action != "" {
-		return []string{"Kernel deployment"}
+		return []string{"Deployment review"}
 	}
 	if s.boot != nil {
 		return []string{"Summary", "Storage", "Packages", "Kernel", "Later"}

@@ -11,6 +11,7 @@ type KernelTools struct {
 	Trim    []string `json:"unobserved_argv,omitempty"`
 	Stage   []string `json:"stage_template_argv,omitempty"`
 	Install []string `json:"install_template_argv,omitempty"`
+	Guided  []string `json:"guided_install_template_argv,omitempty"`
 	Edit    []string `json:"edit_argv,omitempty"`
 }
 
@@ -86,6 +87,8 @@ func (p *FirstBoot) kernelTools(crypt, lvm bool) {
 			t.Stage = append(t.Stage, "--lv", "vg0/root")
 		}
 		t.Install = []string{"awaken", "kernel", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo"}
+		t.Guided = []string{"awaken", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo",
+			"--hostname", "HOSTNAME", "--user", "LOGIN", "--network", "offline", "--console-passwords"}
 	}
 	p.Tools = t
 }
