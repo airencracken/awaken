@@ -20,6 +20,7 @@ const version = "0.0.1"
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
+  awaken first-boot [--help | --json | --tui]
   awaken plan --target /mnt/gentoo [--json | --tui]
   awaken plan --target /mnt/gentoo --stage3 FILE --sha512 HEX
   awaken plan --target /mnt/gentoo --stage4 FILE --sha512 HEX
@@ -41,6 +42,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "awaken", version)
 		return 0
+	}
+	if args[0] == "first-boot" {
+		return firstBoot(ctx, args[1:], out, stderr)
 	}
 	if args[0] != "plan" {
 		fmt.Fprint(stderr, usage)

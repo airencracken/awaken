@@ -27,3 +27,28 @@ func TestNavigation(t *testing.T) {
 		t.Fatal("status lost")
 	}
 }
+
+func TestBootChoices(t *testing.T) {
+	p, err := plan.FirstBootPlan(plan.Choices{Storage: "luks-lvm", FS: "xfs", Loader: "grub-efi", Session: "console"}, plan.KernelConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := screen{width: 92, height: 26, boot: &bootReview{FirstBoot: p}}
+	key := func(code rune) { s.Update(tea.KeyPressMsg{Code: code}) }
+	key('s')
+	key('f')
+	key('b')
+	key('x')
+	key('x')
+	if s.boot.Choices.Storage != "luks" || s.boot.Choices.FS != "ext4" || s.boot.Choices.Loader != "grub-bios" || !strings.Contains(s.View().Content, "x-no-elogind") {
+		t.Fatal(s.View().Content)
+	}
+	key('h')
+	key('h')
+	if got := s.View().Content; strings.Contains(got, "lvm2") || strings.Contains(got, "xfsprogs") || !strings.Contains(got, "grub_platforms_pc") {
+		t.Fatal(got)
+	}
+	s.Update(tea.WindowSizeMsg{Width: 1, Height: 1})
+	key('s')
+	s.View()
+}

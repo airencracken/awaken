@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package plan
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"syscall"
+)
+
+type Choices struct {
+	Storage string `json:"storage"`
+	FS      string `json:"filesystem"`
+	Loader  string `json:"loader"`
+	Session string `json:"session"`
+}
+
+var (
+	Storage     = []string{"luks-lvm", "luks", "lvm", "plain"}
+	Filesystems = []string{"xfs", "ext4", "btrfs"}
+	Loaders     = []string{"grub-efi", "grub-bios", "extlinux"}
+	Sessions    = []string{"console", "x-elogind", "x-no-elogind"}
+)
+
+func (c Choices) Validate() error {
+	for _, option := range []struct {
+		name, value string
+		allowed     []string
+	}{
+		{"storage", c.Storage, Storage}, {"fs", c.FS, Filesystems},
+		{"loader", c.Loader, Loaders}, {"session", c.Session, Sessions},
+	} {
+		if !slices.Contains(option.allowed, option.value) {
+			return fmt.Errorf("--%s expects %s", option.name, strings.Join(option.allowed, " or "))
+		}
+	}
+	return nil
+}
+
+type FirstBoot struct {
+	Schema       string        `json:"schema"`
+	ReadOnly     bool          `json:"read_only"`
+	Baseline     string        `json:"baseline"`
+	Choices      Choices       `json:"choices"`
+	Layers       []string      `json:"root_layers"`
+	Boot         []string      `json:"boot_partitions"`
+	Use          []string      `json:"package_use"`
+	Preview      []string      `json:"preview_argv"`
+	Kernel       []string      `json:"kernel_preview_argv"`
+	Firmware     []string      `json:"firmware_preview_argv"`
+	Checklist    []string      `json:"before_reboot"`
+	Later        []string      `json:"after_login"`
+	LaterUse     []string      `json:"later_package_use,omitempty"`
+	LaterPreview []string      `json:"later_preview_argv,omitempty"`
+	Config       string        `json:"kernel_config,omitempty"`
+	Checks       []KernelCheck `json:"kernel_checks,omitempty"`
+	Blocked      bool          `json:"kernel_blocked"`
+}
+
+type KernelCheck struct {
+	Symbol string `json:"symbol"`
+	Value  string `json:"value"`
+	Status string `json:"status"`
+	Reason string `json:"reason"`
+}
+
+type KernelConfig struct {
+	path   string
+	values map[string]string
+}
+
+// Read only plain, explicitly selected configs. Never source shell input or
+// use the live installer kernel as a proxy for the destination.
+func ReadKernelConfig(name string) (KernelConfig, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return KernelConfig{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return KernelConfig{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return KernelConfig{}, fmt.Errorf("expected a regular kernel config")
+	}
+	const limit = 8 << 20
+	reader := &io.LimitedReader{R: f, N: limit + 1}
+	scan := bufio.NewScanner(reader)
+	scan.Buffer(nil, limit+1)
+	k := KernelConfig{path: name, values: map[string]string{}}
+	for scan.Scan() {
+		line := strings.TrimSpace(scan.Text())
+		symbol, value, found := strings.Cut(line, "=")
+		if !found && strings.HasPrefix(line, "# CONFIG_") && strings.HasSuffix(line, " is not set") {
+			symbol, value = strings.TrimSuffix(line[2:], " is not set"), "n"
+		}
+		if !strings.HasPrefix(symbol, "CONFIG_") || (value != "y" && value != "m" && value != "n") {
+			continue
+		}
+		if _, ok := k.values[symbol]; ok {
+			return KernelConfig{}, fmt.Errorf("duplicate kernel setting %q", symbol)
+		}
+		k.values[symbol] = value
+	}
+	if err := scan.Err(); err != nil {
+		return KernelConfig{}, err
+	}
+	if reader.N == 0 || len(k.values) == 0 {
+		return KernelConfig{}, fmt.Errorf("provide an uncompressed kernel config of at most 8 MiB")
+	}
+	return k, nil
+}
+
+func preview(atoms ...string) []string {
+	return append([]string{"arise", "--pretend", "--update", "--usepkg", "--binpkg-respect-use"}, atoms...)
+}
+
+// FirstBootPlan is independent of the live host. A layout describes intent,
+// never authority to choose, open, or format a device.
+func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
+	if err := c.Validate(); err != nil {
+		return FirstBoot{}, err
+	}
+	p := FirstBoot{Schema: "awaken.first-boot/v1", ReadOnly: true, Baseline: "amd64 OpenRC stage3", Choices: c,
+		Config: k.path, Layers: []string{"GPT data partition"}, Firmware: preview("sys-kernel/linux-firmware")}
+	crypt := c.Storage == "luks" || c.Storage == "luks-lvm"
+	lvm := c.Storage == "lvm" || c.Storage == "luks-lvm"
+	// A driver for a separate boot partition can load from the real
+	// root. Drivers needed to mount root must be in the early image.
+	check := func(symbol, reason, modular string) {
+		if k.values == nil {
+			return
+		}
+		value := k.values[symbol]
+		if value == "" {
+			value = "unknown"
+		}
+		status := "block"
+		switch {
+		case value == "y":
+			status = "built-in"
+		case symbol == "CONFIG_USER_NS":
+			status = "review"
+		case value == "m" && modular != "":
+			status = modular
+		default:
+			p.Blocked = true
+		}
+		p.Checks = append(p.Checks, KernelCheck{symbol, value, status, reason})
+	}
+	const early, late = "check-initramfs", "check-module"
+	check("CONFIG_X86_64", "amd64 kernel", "")
+	check("CONFIG_BLK_DEV_INITRD", "load the initramfs", "")
+	check("CONFIG_EFI_PARTITION", "read GPT partitions", "")
+	check("CONFIG_DEVTMPFS", "device nodes during early boot", "")
+	if c.FS == "ext4" {
+		check("CONFIG_EXT4_FS", "mount root and /boot", early)
+	} else {
+		check("CONFIG_EXT4_FS", "mount /boot from the installed system", late)
+	}
+	p.Boot = []string{"Separate unencrypted ext4 /boot"}
+	switch c.Loader {
+	case "grub-efi":
+		p.Boot = append(p.Boot, "FAT32 EFI System Partition at /boot/efi")
+		p.Use = append(p.Use, "sys-boot/grub grub_platforms_efi-64")
+		p.Preview = preview("sys-boot/grub[grub_platforms_efi-64]", "sys-fs/dosfstools")
+		check("CONFIG_EFI", "UEFI runtime support", "")
+		check("CONFIG_VFAT_FS", "mount the EFI System Partition", late)
+	case "grub-bios":
+		p.Boot = append(p.Boot, "Unformatted BIOS boot partition for GRUB on GPT")
+		p.Use = append(p.Use, "sys-boot/grub grub_platforms_pc")
+		p.Preview = preview("sys-boot/grub[grub_platforms_pc]")
+	case "extlinux":
+		p.Boot = append(p.Boot, "Legacy BIOS with GPT boot code and the legacy boot flag on /boot")
+		p.Use = append(p.Use, "sys-boot/syslinux bios")
+		p.Preview = preview("sys-boot/syslinux[bios]")
+	}
+	p.Preview = append(p.Preview, "sys-fs/e2fsprogs")
+	if crypt {
+		p.Layers = append(p.Layers, "LUKS2 (AES-XTS)")
+		p.Preview = append(p.Preview, "sys-fs/cryptsetup")
+		p.Checklist = append(p.Checklist, "Test an unlock from the rescue environment. Keep a protected LUKS header backup off the laptop.")
+	}
+	if crypt || lvm {
+		check("CONFIG_BLK_DEV_DM", "device mapper", early)
+	}
+	if crypt {
+		check("CONFIG_DM_CRYPT", "unlock root", early)
+		check("CONFIG_CRYPTO_AES", "AES for encrypted root", early)
+		check("CONFIG_CRYPTO_XTS", "XTS for encrypted root", early)
+	}
+	if lvm {
+		p.Layers = append(p.Layers, "LVM PV", "VG vg0", "linear LV root")
+		p.Use = append(p.Use, "sys-fs/lvm2 lvm")
+		p.Preview = append(p.Preview, "sys-fs/lvm2[lvm]")
+		p.Checklist = append(p.Checklist, "Check for a conflicting vg0 name. Verify activation of vg0/root and leave room in the VG for growth.")
+	}
+	p.Layers = append(p.Layers, c.FS+" /")
+	if c.FS != "ext4" {
+		p.Preview = append(p.Preview, map[string]string{"xfs": "sys-fs/xfsprogs", "btrfs": "sys-fs/btrfs-progs"}[c.FS])
+		check("CONFIG_"+strings.ToUpper(c.FS)+"_FS", "mount root", early)
+	}
+	p.Use = append(p.Use, "sys-kernel/installkernel dracut -ugrd", "sys-kernel/gentoo-kernel-bin initramfs -generic-uki")
+	p.Preview = append(p.Preview, "sys-kernel/installkernel[dracut]")
+	p.Kernel = preview("sys-kernel/gentoo-kernel-bin[initramfs]")
+	p.Checklist = append(p.Checklist,
+		"Check fstab against filesystem UUIDs. Mount the planned boot filesystems before kernel installation.",
+		"Inspect the generated initramfs for the storage controller, root filesystem, and required firmware.")
+	if crypt {
+		p.Checklist = append(p.Checklist, "Check the initramfs for cryptsetup and the outer LUKS UUID. Test the passphrase prompt and keyboard layout.")
+	}
+	if lvm {
+		p.Checklist = append(p.Checklist, "Check the initramfs for LVM activation before mounting root.")
+	}
+	p.Checklist = append(p.Checklist,
+		"Verify a new "+c.Loader+" entry points to the matching kernel, initramfs, and root. Keep rescue media available.",
+		"Set up a local login, networking, and hostname. Test console login and network access before adding a desktop.")
+	check("CONFIG_USER_NS", "review sandbox and container needs before choosing a user namespace policy", "")
+	p.Later = []string{"Keep the working binary kernel and boot entry. Trial custom kernel changes one at a time."}
+	if c.Session != "console" {
+		atom := "x11-base/xorg-server[xorg,elogind]"
+		p.LaterUse = []string{"x11-base/xorg-server xorg", "media-libs/libglvnd X"}
+		if c.Session == "x-no-elogind" {
+			atom = "x11-base/xorg-server[xorg,-elogind,-systemd]"
+			p.LaterUse[0] += " -elogind -systemd"
+			p.Later = append(p.Later, "Check the full plan for other elogind consumers. Verify GPU and input access as the login user before enabling a display manager.")
+		} else {
+			p.LaterUse[0] += " elogind"
+			p.LaterUse = append(p.LaterUse, "sys-auth/pambase elogind")
+		}
+		p.LaterPreview = preview(atom, "x11-apps/xinit")
+	}
+	return p, nil
+}

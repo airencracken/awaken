@@ -13,6 +13,50 @@ Extracting a stage there would put the files on the wrong filesystem.
 Awaken compares the open directory with the kernel mount table and checks
 for nested filesystems before you proceed.
 
+## Plan a first boot
+
+Start before partitioning. Choose a small amd64 OpenRC system that can
+boot to a console. Keep a custom kernel and X in a separate plan until
+you have a working login.
+
+```sh
+make build tui
+bin/awaken first-boot
+bin/awaken first-boot --fs btrfs --storage luks --loader grub-bios --json
+bin/awaken-tui first-boot --tui --session x-no-elogind --kernel-config ./old.config
+```
+
+The defaults assume GPT, UEFI GRUB, a separate unencrypted ext4
+`/boot`, an EFI System Partition at `/boot/efi`, and XFS on a linear
+LVM volume inside LUKS2. Confirm the disk, firmware mode, and Secure
+Boot policy separately. Awaken makes no device selection.
+
+Press **s** for storage, **f** for filesystem, **b** for bootloader, and
+**x** for the later session. Tab through the views and scroll with j/k.
+Press q to print the selected plan for copying. Use `first-boot --help`
+for the same choices on the command line.
+
+1. Review package-specific USE settings against the target profile.
+   Run the printed Arise previews inside the indexed target. They allow
+   local binary packages with matching USE and source fallback.
+2. Plan storage tools first. Review firmware and licenses separately.
+   Mount the boot filesystems before installing the binary kernel.
+   This baseline uses installkernel with dracut. Inspect the generated
+   initramfs and boot entry before testing from a console.
+3. After login, preview X separately. The no-elogind choice scopes its
+   flags to Xorg. Check other consumers, input permissions, and graphics
+   access before relying on the session.
+
+With `--kernel-config`, supply a plain kernel config. Check early modules
+in the initramfs and later modules in the installed system. Disabled user
+namespaces prompt a workload review. Exit 1 signals a missing required
+setting or inspection error. Exit 0 does not certify a boot. The planner
+cannot check the storage controller, actual image contents, or firmware.
+
+JSON uses `awaken.first-boot/v1`. Preview arguments are arrays in
+`preview_argv`, `firmware_preview_argv`, `kernel_preview_argv`, and
+optionally `later_preview_argv`. Awaken never runs those commands.
+
 ## Check a target
 
 Build on Linux with Go 1.26 or newer and Make. The default build is a
@@ -72,7 +116,7 @@ A clean review does not prove that a machine will boot.
 
 ## Where this is going
 
-Extend the review to package selection and first-boot readiness. Use [gentooling](https://github.com/airencracken/gentooling)
+Rehearse the proposed layout and package installation in a disposable guest. Use [gentooling](https://github.com/airencracken/gentooling)
 for shared checks, [Arise](https://airencracken.github.io/arise/) for packages
 and recovery, and [Maize](https://github.com/airencracken/maize) for the
 kernel, initramfs, and boot rehearsal.

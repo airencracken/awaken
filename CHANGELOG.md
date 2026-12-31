@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Plan an amd64 OpenRC installation with `awaken first-boot`. Review
+  storage, bootloader, and initial package choices in the CLI, JSON, or
+  optional TUI. Keep desktop changes separate from the first boot.
+- Check an existing kernel config against the proposed storage layers.
+  Review missing settings and modules that need to be in the initramfs.
+
 ## v0.0.1
 
 First developer preview. Awaken reviews a mounted Gentoo destination and a
