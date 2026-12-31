@@ -21,6 +21,7 @@ const stageHelp = `awaken kernel stage --output NEW_DIR --fs ext4|xfs|btrfs --de
   Maize      --busybox STATIC_FILE [--cryptsetup STATIC_FILE] [--lvm STATIC_FILE --lv VG/LV]
   dracut or genkernel
              --device UUID=FILESYSTEM_UUID [--luks-uuid OUTER_UUID] [--lv VG/LV]
+  genkernel  [--genkernel-cache TRUSTED_DIR]   reuse helper builds (private directory, mode 0700)
   Binary     --binary-root DIR --release RELEASE --device UUID=FILESYSTEM_UUID
              [--luks-uuid OUTER_UUID] [--lv VG/LV]
   Both       [--subvol PATH] [--grub-dir DIR] [--serial] [--json | --tui]
@@ -55,6 +56,7 @@ func kernelAction(ctx context.Context, kind string, args []string, out, diag io.
 		f.StringVar(&target, "target", "", "mounted target")
 	} else {
 		f.StringVar(&o.Initramfs, "initramfs", "", "maize, dracut, genkernel, or reuse")
+		f.StringVar(&o.GenkernelCache, "genkernel-cache", "", "private read/write cache for trusted genkernel helper builds")
 		f.IntVar(&o.Jobs, "jobs", 1, "build jobs")
 		f.BoolVar(&o.Serial, "serial", false, "use ttyS0 at 115200 baud")
 		for name, p := range map[string]*string{"output": &o.Output, "kernel-tree": &o.Tree, "config": &o.Config, "fragment": &o.Fragment, "busybox": &o.BusyBox, "cryptsetup": &o.Cryptsetup, "lvm": &o.LVM, "lv": &o.LV, "subvol": &o.Subvol, "device": &o.Device, "fs": &o.FS, "grub-dir": &o.GrubDir, "release": &o.Release, "binary-root": &o.BinaryRoot, "luks-uuid": &o.LUKSUUID} {
@@ -83,7 +85,7 @@ func kernelAction(ctx context.Context, kind string, args []string, out, diag io.
 		fmt.Fprintf(diag, "awaken kernel %s: %q\n", kind, err.Error())
 		return 1
 	}
-	for _, path := range []*string{&o.Tree, &o.GrubDir, &o.BusyBox, &o.Cryptsetup, &o.LVM, &o.BinaryRoot, &o.Output, &o.Config, &o.Fragment} {
+	for _, path := range []*string{&o.Tree, &o.GenkernelCache, &o.GrubDir, &o.BusyBox, &o.Cryptsetup, &o.LVM, &o.BinaryRoot, &o.Output, &o.Config, &o.Fragment} {
 		if *path != "" {
 			abs, err := filepath.Abs(*path)
 			if err != nil {
@@ -157,6 +159,9 @@ func describe(v any) string {
 		layers(r.Encrypted, r.LUKSUUID, r.LV, r.Subvol)
 		for _, in := range r.Inputs {
 			fmt.Fprintf(&b, "  %s  %q\n", in.Label, in.Path)
+		}
+		if r.GenkernelCache != "" {
+			fmt.Fprintf(&b, "  Trusted genkernel cache (read/write)  %q\n", r.GenkernelCache)
 		}
 		if r.Jobs > 0 {
 			fmt.Fprintf(&b, "  Build jobs  %d\n", r.Jobs)

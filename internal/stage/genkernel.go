@@ -8,7 +8,41 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"golang.org/x/sys/unix"
 )
+
+// The cache contains executable build inputs. Require an explicit private
+// directory, and serialize Awaken writers without creating lock files.
+func openGenkernelCache(path string, lock bool) (*os.File, error) {
+	if !buildPath.MatchString(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("use an absolute genkernel cache path without spaces or shell metacharacters")
+	}
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("open genkernel cache %q: %w", path, err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if st.Uid != uint32(os.Geteuid()) || st.Mode&0777 != 0700 {
+		f.Close()
+		return nil, fmt.Errorf("use a dedicated genkernel cache owned by the current user with mode 0700")
+	}
+	if lock {
+		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("cannot lock genkernel cache %q for this build: %w", path, err)
+		}
+	}
+	return f, nil
+}
 
 // genkernel sources its config even for --version. Never source a migration
 // input or the live machine's genkernel.conf during staging.
@@ -38,12 +72,16 @@ func genkernel(ctx context.Context, o Options, dir, root, boot, release string, 
 			return "", err
 		}
 	}
+	cache := o.GenkernelCache
+	if cache == "" {
+		cache = filepath.Join(work, "cache")
+	}
 	// genkernel 4 ignores --kernel-modules-prefix with --no-install.
 	// Install only the initramfs into an empty, private boot directory.
 	args := []string{"--config=" + filepath.Join(dir, "awaken-genkernel.conf"),
 		"--kerneldir=" + o.Tree, "--kernel-outputdir=" + dir, "--kernel-config=" + filepath.Join(dir, ".config"),
 		"--kernel-modules-prefix=" + root, "--bootdir=" + filepath.Join(work, "boot"),
-		"--cachedir=" + filepath.Join(work, "cache"), "--tmpdir=" + filepath.Join(work, "tmp"),
+		"--cachedir=" + cache, "--no-clear-cachedir", "--tmpdir=" + filepath.Join(work, "tmp"),
 		"--logfile=" + filepath.Join(work, "genkernel.log"), "--makeopts=-j" + strconv.Itoa(o.Jobs),
 		"--install", "--no-mountboot", "--no-symlink", "--no-save-config", "--no-bootloader",
 		"--no-clean", "--no-mrproper", "--no-module-rebuild", "--microcode=no",

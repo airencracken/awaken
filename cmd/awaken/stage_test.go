@@ -86,3 +86,23 @@ func TestGenkernelPlanAndMigrateRoute(t *testing.T) {
 		t.Fatal(rc, out.String(), diag.String())
 	}
 }
+
+func TestKernelStageGenkernelCache(t *testing.T) {
+	d := t.TempDir()
+	cache := d + "/cache"
+	if err := os.Mkdir(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"kernel", "stage", "--kernel-tree", "/src", "--config", "seed", "--fs", "ext4", "--device", "UUID=6d880951-1bad-412c-8da3-50e549ee5ca1", "--initramfs", "genkernel", "--genkernel-cache", cache, "--output", d + "/out"}
+	var text, data, diag bytes.Buffer
+	if rc := run(t.Context(), args, &text, &diag); rc != 0 || !strings.Contains(text.String(), cache) {
+		t.Fatal(rc, text.String(), diag.String())
+	}
+	if rc := run(t.Context(), append(args, "--json"), &data, &diag); rc != 0 {
+		t.Fatal(rc, diag.String())
+	}
+	var r stage.Report
+	if err := json.Unmarshal(data.Bytes(), &r); err != nil || r.Applied || !strings.Contains(describe(r), cache) {
+		t.Fatal(err, r)
+	}
+}

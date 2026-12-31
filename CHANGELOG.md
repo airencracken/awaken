@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Check the actual LUKS and LVM layers before publishing boot files. Rehearse
+  plain, encrypted, and linear LVM ext4 roots on disposable QEMU disks.
+- Reuse trusted genkernel helper builds with `kernel stage --genkernel-cache DIR`.
+  Staging still uses a temporary cache by default.
+
 - Choose Maize, dracut, or genkernel for a custom kernel with `--initramfs` or **d**
   in the first-boot planner. Distribution kernels reuse the supplied image.
 - Preview a move from dracut or genkernel to Maize with `awaken kernel migrate`.

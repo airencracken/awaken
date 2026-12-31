@@ -332,14 +332,22 @@ func TestLateConflictRollsBack(t *testing.T) {
 
 func TestDeviceStack(t *testing.T) {
 	sys := t.TempDir()
+	put(t, sys+"/253:1/dm/uuid", "LVM-volume")
+	put(t, sys+"/253:0/dm/uuid", "CRYPT-LUKS2-header-mapping")
 	put(t, sys+"/253:1/slaves/dm-0/dev", "253:0\n")
 	put(t, sys+"/253:0/slaves/nvme0n1p3/dev", "259:3\n")
-	put(t, sys+"/253:0/slaves/broken/dev", "253:1\n")
+	put(t, sys+"/259:3/dev", "259:3\n")
+	b := manifest{Initramfs: "maize", Encrypted: true, LV: "vg/root", Device: "/dev/nvme0n1p3"}
 	for _, want := range []string{"259:3", "259:4"} {
-		match, err := backedBy(sys, "253:1", want, map[string]bool{})
-		if err != nil || match != (want == "259:3") {
-			t.Fatal(want, match, err)
+		err := verifyLayers(sys, "253:1", want, b)
+		if (err == nil) != (want == "259:3") {
+			t.Fatal(want, err)
 		}
+	}
+	// Even if one branch matches, never accept a second, cyclic branch.
+	put(t, sys+"/253:0/slaves/broken/dev", "253:1\n")
+	if err := verifyLayers(sys, "253:1", "259:3", b); err == nil {
+		t.Fatal("accepted ambiguous stack")
 	}
 }
 

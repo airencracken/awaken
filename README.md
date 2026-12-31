@@ -181,6 +181,19 @@ awaken kernel stage --kernel-tree /usr/src/linux --config ./working.config \
 Add `--apply` to build. Awaken compiles the kernel and runs genkernel's
 initramfs action with private boot, module, and cache directories. It supplies
 its own configuration. Allow time to build helper tools such as BusyBox.
+For repeated builds, create a dedicated private directory and add
+`--genkernel-cache "$HOME/.cache/awaken-genkernel"` to the stage command.
+
+```sh
+mkdir -p -m 700 "$HOME/.cache/awaken-genkernel"
+```
+
+Genkernel can reuse helper archives there, including cryptsetup and LVM.
+The cache contains executable build inputs. Use a trusted path with no
+symlinks and keep it separate from the system genkernel cache. Awaken checks
+ownership and mode, and locks the directory during the build. Preview is
+read-only. Without the flag the cache disappears with the staging area.
+
 Inspect the drivers and firmware, and ensure the target has an executable
 `/usr/bin/test` for genkernel's init check. Keep a working boot entry.
 
@@ -211,8 +224,13 @@ awaken kernel install --from ./custom-boot --target /mnt/gentoo
 awaken kernel install --from ./custom-boot --target /mnt/gentoo --apply --tui
 ```
 
-Awaken checks mount identities, the root device, and SHA-256 hashes. Use only
-trusted bundles. Hashes detect changes and provide no publisher identity.
+Awaken checks mount identities, the root device, and SHA-256 hashes.
+For a linear LV on LUKS it verifies the LV, the active crypt mapping,
+its LUKS UUID when supplied, and the underlying device in that order.
+A missing or unexpected layer, or more than one backing device for a
+selected mapping, blocks publication.
+
+Use only trusted bundles. Hashes detect changes and provide no publisher identity.
 Matching distribution config and module files can be reused. New files go
 in first, followed by the unsigned `EFI/BOOT/BOOTX64.EFI` fallback loader.
 An existing loader blocks installation. Awaken leaves NVRAM alone. Check
@@ -224,21 +242,47 @@ JSON uses `awaken.kernel-stage/v1`, `awaken.kernel-install/v1`, and
 
 ### Rehearse in QEMU
 
-Use a small test bundle built with `--serial --fs ext4`, a root device
-of `/dev/vda` (Maize) or `UUID=FILESYSTEM_UUID` (dracut or genkernel),
-and built-in virtio PCI and block, ext4, VFAT, serial console, and devtmpfs
-support. With static Awaken and BusyBox, QEMU, combined OVMF firmware, cpio,
-mke2fs, and mkfs.fat available, run as an ordinary user.
+Build a small test bundle with `--serial --fs ext4` and built-in VirtIO PCI
+and block, ext4, VFAT, serial console, and devtmpfs support. For encrypted
+or LVM tests, build in device mapper and any required crypto drivers too.
+Use static Awaken and BusyBox, QEMU, combined OVMF firmware, cpio, mke2fs,
+and mkfs.fat. Run as an ordinary user.
+
+| Root layout | Maize `--device` | dracut or genkernel | Extra rehearsal tools |
+| --- | --- | --- | --- |
+| Plain ext4 | `/dev/vda` or filesystem UUID | Filesystem UUID | None |
+| LUKS | `/dev/vda` or LUKS UUID | Filesystem UUID and `--luks-uuid` | `--cryptsetup` |
+| Linear LVM | `/dev/vda` | Filesystem UUID | `--lvm` |
+| Linear LVM inside LUKS | `/dev/vda` or LUKS UUID | Filesystem UUID and `--luks-uuid` | Both |
+
+Use `UUID=...` with `--device`. Use a distinct bare UUID for `--luks-uuid`.
+For example, to test an encrypted LVM bundle, supply static tools for the
+installer guest even if the staged image came from another generator.
 
 ```sh
 python3 scripts/rehearse-kernel.py --bundle ./test-boot --awaken ./bin/awaken \
-  --busybox ./busybox --firmware "$ovmf"
+  --busybox ./busybox --firmware "$ovmf" --cryptsetup ./cryptsetup --lvm ./lvm
 ```
 
-The first guest installs onto three temporary disks and checks that a
-second install fails. The second boots those disks through UEFI and GRUB,
-checks that the root starts read-only, and tests a remount and write.
-Look for `INSTALL-PASS` and `ROOT-PASS`.
+The first guest creates any requested storage layers on disposable disks.
+For encrypted LVM it also verifies that omitting the LV from the manifest
+blocks installation (`STACK-REJECT-PASS`). It installs the original bundle,
+checks that a second install fails, and prints `INSTALL-PASS`.
+
+The second guest boots through UEFI and GRUB without the installer or
+filesystem seed disk. The harness answers the unlock prompt with a disposable
+test passphrase. The test init checks that root starts read-only, remounts it,
+writes and reads a probe, and returns it to read-only before `ROOT-PASS`.
+These tests use software emulation. No physical disk or host key is needed.
+
+Run `python3 scripts/test_rehearse_kernel.py` for fast checks without QEMU.
+
+All 12 combinations above booted in QEMU TCG with OVMF, GRUB, and the same
+amd64 Linux 7.3.0-gentoo kernel. The tests used Maize, dracut 111, and
+genkernel 4.3.17. The three encrypted LVM cases also rejected the incomplete
+manifest. These checks cover ext4, a single disk for root, LUKS2, linear LVM,
+and a small test init. Verify your actual controller, firmware, and init
+before changing the default boot entry.
 
 ### Remember occasional hardware
 

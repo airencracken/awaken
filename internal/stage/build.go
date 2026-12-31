@@ -22,7 +22,7 @@ import (
 type Options struct {
 	Initramfs                                                 string
 	BinaryRoot, Release, LUKSUUID                             string
-	Tree, Config, Fragment, Output                            string
+	Tree, Config, Fragment, Output, GenkernelCache            string
 	Jobs                                                      int
 	Device, FS, BusyBox, Cryptsetup, LVM, LV, Subvol, GrubDir string
 	Serial                                                    bool

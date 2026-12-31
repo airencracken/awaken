@@ -98,3 +98,82 @@ func TestGenkernel(t *testing.T) {
 		})
 	}
 }
+
+func TestGenkernelCache(t *testing.T) {
+	o := dracutFixture(t)
+	d := t.TempDir()
+	cache := filepath.Join(d, "cache")
+	o.GenkernelCache = cache
+	if err := os.Mkdir(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(o); err == nil {
+		t.Fatal("dracut accepted genkernel cache")
+	}
+	o.Initramfs = "genkernel"
+	link := filepath.Join(d, "link")
+	if err := os.Symlink(cache, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{link, cache + "/missing", "relative", o.Config} {
+		o.GenkernelCache = bad
+		if _, err := Preview(o); err == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	o.GenkernelCache = cache
+	if err := os.Chmod(cache, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Preview(o); err == nil {
+		t.Fatal("accepted shared cache")
+	}
+	if err := os.Chmod(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Preview(o)
+	if err != nil || p.GenkernelCache != cache {
+		t.Fatal(p, err)
+	}
+	if list, err := os.ReadDir(cache); err != nil || len(list) != 0 {
+		t.Fatal("preview touched cache", list, err)
+	}
+	held, err := openGenkernelCache(cache, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	if _, err := stage(t.Context(), o, io.Discard, tools(t, "", &calls)); err == nil || !strings.Contains(err.Error(), "lock genkernel") || len(calls) > 0 {
+		t.Fatal(calls, err)
+	}
+	held.Close()
+	other := tools(t, "", &calls)
+	run := func(ctx context.Context, dir string, out io.Writer, name string, args ...string) error {
+		if name != "genkernel" {
+			return other(ctx, dir, out, name, args...)
+		}
+		if slices.Contains(args, "--version") {
+			return nil
+		}
+		if !slices.Contains(args, "--cachedir="+cache) || !slices.Contains(args, "--no-clear-cachedir") {
+			t.Fatal(args)
+		}
+		for _, arg := range args {
+			if boot, ok := strings.CutPrefix(arg, "--bootdir="); ok {
+				put(t, boot+"/initramfs-7.3-test", "image")
+			}
+		}
+		return os.WriteFile(cache+"/helper", []byte("helper"), 0600)
+	}
+	if _, err := stage(t.Context(), o, io.Discard, run); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(cache + "/helper"); err != nil || string(data) != "helper" {
+		t.Fatal(string(data), err)
+	}
+	reopened, err := openGenkernelCache(cache, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened.Close()
+}

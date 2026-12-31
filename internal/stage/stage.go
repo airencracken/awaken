@@ -35,25 +35,26 @@ type Input struct {
 }
 
 type Report struct {
-	Initramfs string   `json:"initramfs"`
-	Inputs    []Input  `json:"inputs"`
-	Require   []string `json:"require_built_in,omitempty"`
-	Serial    bool     `json:"serial"`
-	Jobs      int      `json:"jobs,omitempty"`
-	Subvol    string   `json:"subvolume,omitempty"`
-	LV        string   `json:"logical_volume,omitempty"`
-	LUKSUUID  string   `json:"luks_uuid,omitempty"`
-	Encrypted bool     `json:"encrypted"`
-	Schema    string   `json:"schema"`
-	Mode      string   `json:"mode"`
-	Output    string   `json:"output"`
-	Device    string   `json:"device"`
-	FS        string   `json:"filesystem"`
-	Steps     []string `json:"steps"`
-	Applied   bool     `json:"applied"`
-	Release   string   `json:"release,omitempty"`
-	Boot      string   `json:"boot_directory,omitempty"`
-	Loader    string   `json:"loader"`
+	GenkernelCache string   `json:"genkernel_cache,omitempty"`
+	Initramfs      string   `json:"initramfs"`
+	Inputs         []Input  `json:"inputs"`
+	Require        []string `json:"require_built_in,omitempty"`
+	Serial         bool     `json:"serial"`
+	Jobs           int      `json:"jobs,omitempty"`
+	Subvol         string   `json:"subvolume,omitempty"`
+	LV             string   `json:"logical_volume,omitempty"`
+	LUKSUUID       string   `json:"luks_uuid,omitempty"`
+	Encrypted      bool     `json:"encrypted"`
+	Schema         string   `json:"schema"`
+	Mode           string   `json:"mode"`
+	Output         string   `json:"output"`
+	Device         string   `json:"device"`
+	FS             string   `json:"filesystem"`
+	Steps          []string `json:"steps"`
+	Applied        bool     `json:"applied"`
+	Release        string   `json:"release,omitempty"`
+	Boot           string   `json:"boot_directory,omitempty"`
+	Loader         string   `json:"loader"`
 }
 
 func Preview(o Options) (Report, error) {
@@ -90,8 +91,22 @@ func Preview(o Options) (Report, error) {
 		return r, err
 	}
 	r.Initramfs = generator
+	if o.GenkernelCache != "" {
+		if generator != "genkernel" {
+			return r, errors.New("--genkernel-cache requires --initramfs genkernel")
+		}
+		cache, err := openGenkernelCache(o.GenkernelCache, false)
+		if err != nil {
+			return r, err
+		}
+		cache.Close()
+		r.GenkernelCache = o.GenkernelCache
+	}
 	if generator != "maize" && (!strings.HasPrefix(o.Device, "UUID=") || o.LUKSUUID != "" && !uuid.MatchString(o.LUKSUUID)) {
 		return r, errors.New("this generator needs --device UUID=FILESYSTEM_UUID and a valid --luks-uuid if encrypted")
+	}
+	if o.LUKSUUID != "" && strings.EqualFold(o.Device, "UUID="+o.LUKSUUID) {
+		return r, errors.New("use distinct UUIDs for the LUKS container and the inner filesystem")
 	}
 	if o.BinaryRoot != "" {
 		r.Release = o.Release
@@ -134,6 +149,13 @@ func stage(ctx context.Context, o Options, log io.Writer, run runner) (Report, e
 	r, err := Preview(o)
 	if err != nil {
 		return r, err
+	}
+	if o.GenkernelCache != "" {
+		cache, err := openGenkernelCache(o.GenkernelCache, true)
+		if err != nil {
+			return r, err
+		}
+		defer cache.Close()
 	}
 	dest, err := filepath.Abs(o.Output)
 	if err != nil {

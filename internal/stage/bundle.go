@@ -188,6 +188,9 @@ func (m manifest) validate() error {
 	if m.Initramfs != "maize" && (!strings.HasPrefix(m.Device, "UUID=") || !uuid.MatchString(m.Device[5:]) || m.Encrypted != (m.LUKSUUID != "") || m.Encrypted && !uuid.MatchString(m.LUKSUUID)) {
 		return errors.New("expected a filesystem UUID and consistent encryption settings")
 	}
+	if m.LUKSUUID != "" && (m.Initramfs == "maize" || strings.EqualFold(m.Device, "UUID="+m.LUKSUUID)) {
+		return errors.New("expected distinct outer and inner UUIDs for an external initramfs")
+	}
 	must := []string{loader, "boot/config-" + m.Release, m.Boot + "/linux", m.Boot + "/initramfs", m.Boot + "/grub.cfg"}
 	allowed := map[string]bool{}
 	for _, file := range must {
