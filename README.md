@@ -33,7 +33,7 @@ LVM volume inside LUKS2. Confirm the disk, firmware mode, and Secure
 Boot policy separately. Awaken makes no device selection.
 
 Press **s** for storage, **f** for filesystem, **b** for bootloader,
-**c** to switch kernels, **d** to switch between Maize and dracut for a
+**c** to switch kernels, **d** to cycle through Maize, dracut, and genkernel for a
 custom kernel, and **x** for the later session. Tab through the views and scroll with j/k.
 Press q to print the selected plan for copying. Use `first-boot --help`
 for the same choices on the command line.
@@ -87,7 +87,7 @@ TUI-enabled Maize on PATH with support for the selected command.
 
 The editor proposes built-in support for required boot options explicitly
 disabled in the supplied config. With Maize it also proposes building in
-early drivers that are currently modules. With dracut, check those modules
+early drivers that are currently modules. With dracut or genkernel, check those modules
 in the generated image. Review unknown settings and user namespace policy separately. Without a config, the planner
 leaves checks open and Maize discovers a local baseline. Press **p** in
 the editor to see pending edits, **v** to inspect effects, and **w** to
@@ -168,7 +168,36 @@ run `lsinitrd ./custom-boot/boot/awaken-*/initramfs` to review the
 controller drivers, firmware, and unlock tools. Check dracut diagnostics
 even if it exits successfully.
 
-All three routes accept `--fs btrfs --subvol @` for a root subvolume named `@`.
+**Custom kernel with genkernel.** Install sys-kernel/genkernel on the build
+machine. Use the inner filesystem UUID, plus a separate LUKS UUID and
+VG/LV when applicable, as with dracut.
+
+```sh
+awaken first-boot --kernel custom --initramfs genkernel --storage plain --fs ext4
+awaken kernel stage --kernel-tree /usr/src/linux --config ./working.config \
+  --initramfs genkernel --jobs 4 --fs ext4 --device "UUID=$root_uuid" --output ./custom-boot
+```
+
+Add `--apply` to build. Awaken compiles the kernel and runs genkernel's
+initramfs action with private boot, module, and cache directories. It supplies
+its own configuration. Allow time to build helper tools such as BusyBox.
+Inspect the drivers and firmware, and ensure the target has an executable
+`/usr/bin/test` for genkernel's init check. Keep a working boot entry.
+
+**Moving to Maize.** Preview the change with Maize on PATH. Use the actual
+kernel command line from the system you intend to migrate. Repeat `--config`
+for literal settings in load order. Omit it to review just the command line.
+
+```sh
+awaken kernel migrate --from dracut --cmdline ./saved-cmdline --config ./dracut.conf --json
+awaken kernel migrate --from genkernel --config /etc/genkernel.conf --cmdline /proc/cmdline --fs xfs --kernel-config ./working.config --tui
+```
+
+Review missing built-ins and the outer device before substituting trusted paths
+in the preview commands. Migration never runs the old configuration or
+changes the bootloader.
+
+All routes accept `--fs btrfs --subvol @` for a root subvolume named `@`.
 
 ### Install on a mounted target
 
@@ -196,7 +225,7 @@ JSON uses `awaken.kernel-stage/v1`, `awaken.kernel-install/v1`, and
 ### Rehearse in QEMU
 
 Use a small test bundle built with `--serial --fs ext4`, a root device
-of `/dev/vda` (Maize) or `UUID=FILESYSTEM_UUID` (dracut),
+of `/dev/vda` (Maize) or `UUID=FILESYSTEM_UUID` (dracut or genkernel),
 and built-in virtio PCI and block, ext4, VFAT, serial console, and devtmpfs
 support. With static Awaken and BusyBox, QEMU, combined OVMF firmware, cpio,
 mke2fs, and mkfs.fat available, run as an ordinary user.

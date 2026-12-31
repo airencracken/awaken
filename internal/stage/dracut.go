@@ -10,32 +10,21 @@ import (
 	"strings"
 )
 
-// Unlike Maize, dracut can include modules needed before switching root.
-// Check the resolved config and preserve explicit built-in requirements.
-func dracutOptions(o Options, values map[string]string) ([]string, error) {
+// Both external generators can include modules needed before switching root.
+func earlyDrivers(o Options, values map[string]string) ([]string, error) {
 	builtins := []string{"BINFMT_ELF", "BINFMT_SCRIPT", "DEVTMPFS", "PROC_FS", "SYSFS", "TMPFS"}
 	for _, symbol := range append(builtins, o.Require...) {
 		key := "CONFIG_" + strings.TrimPrefix(symbol, "CONFIG_")
 		if values[key] != "y" {
-			return nil, fmt.Errorf("dracut needs %s built in", key)
+			return nil, fmt.Errorf("early boot requires %s built in", key)
 		}
-	}
-	args := []string{"--no-hostonly", "--no-hostonly-cmdline", "--no-uefi"}
-	if values["CONFIG_RD_GZIP"] == "y" {
-		args = append(args, "--gzip")
-	} else {
-		args = append(args, "--no-compress")
 	}
 	required := [][2]string{{strings.ToUpper(o.FS) + "_FS", o.FS}}
 	if o.LUKSUUID != "" || o.LV != "" {
 		required = append(required, [2]string{"BLK_DEV_DM", "dm_mod"})
 	}
 	if o.LUKSUUID != "" {
-		args = append(args, "--add", "crypt")
 		required = append(required, [2]string{"DM_CRYPT", "dm_crypt"})
-	}
-	if o.LV != "" {
-		args = append(args, "--add", "lvm")
 	}
 	var drivers []string
 	for _, pair := range required {
@@ -50,6 +39,26 @@ func dracutOptions(o Options, values map[string]string) ([]string, error) {
 		default:
 			return nil, fmt.Errorf("enable %s for the selected root", key)
 		}
+	}
+	return drivers, nil
+}
+
+func dracutOptions(o Options, values map[string]string) ([]string, error) {
+	drivers, err := earlyDrivers(o, values)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{"--no-hostonly", "--no-hostonly-cmdline", "--no-uefi"}
+	if values["CONFIG_RD_GZIP"] == "y" {
+		args = append(args, "--gzip")
+	} else {
+		args = append(args, "--no-compress")
+	}
+	if o.LUKSUUID != "" {
+		args = append(args, "--add", "crypt")
+	}
+	if o.LV != "" {
+		args = append(args, "--add", "lvm")
 	}
 	if len(drivers) > 0 {
 		args = append(args, "--add-drivers", strings.Join(drivers, " "))
@@ -85,5 +94,5 @@ func dracut(ctx context.Context, o Options, dir, root, boot, release string, log
 	if err := nonempty(image); err != nil {
 		return "", err
 	}
-	return dracutEntry(o, boot), nil
+	return externalEntry(o, boot), nil
 }

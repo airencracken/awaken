@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Choose Maize or dracut for a custom kernel with `--initramfs` or **d**
+- Choose Maize, dracut, or genkernel for a custom kernel with `--initramfs` or **d**
   in the first-boot planner. Distribution kernels reuse the supplied image.
+- Preview a move from dracut or genkernel to Maize with `awaken kernel migrate`.
 
 - Stage a custom kernel, modules, and Maize initramfs or reuse a distribution
   kernel with its initramfs. Preview the mounted target and install an

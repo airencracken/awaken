@@ -62,3 +62,27 @@ func TestDracutCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestGenkernelPlanAndMigrateRoute(t *testing.T) {
+	var out, diag bytes.Buffer
+	if rc := run(t.Context(), []string{"first-boot", "--kernel", "custom", "--initramfs", "genkernel", "--storage", "luks-lvm", "--json"}, &out, &diag); rc != 0 || !json.Valid(out.Bytes()) {
+		t.Fatal(rc, diag.String())
+	}
+	for _, want := range []string{"/usr/bin/test", "sys-kernel/genkernel", `"--initramfs","genkernel"`, "UUID=FILESYSTEM_UUID", "--luks-uuid", "vg0/root"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatal(want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "--busybox") || strings.Contains(out.String(), "--apply") {
+		t.Fatal(out.String())
+	}
+	d := t.TempDir()
+	t.Setenv("PATH", d)
+	if err := os.WriteFile(d+"/maize", []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if rc := run(t.Context(), []string{"kernel", "migrate", "--from", "genkernel", "--config", "one file", "--tui"}, &out, &diag); rc != 0 || out.String() != "boot\nmigrate\n--from\ngenkernel\n--config\none file\n--tui\n" {
+		t.Fatal(rc, out.String(), diag.String())
+	}
+}

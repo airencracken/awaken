@@ -65,10 +65,12 @@ def main():
 		if "," in tmp:
 			parser.error("choose a TMPDIR without commas")
 		tree = d / "tree"
-		for name in ("bin", "sbin", "etc", "dev", "sys", "proc", "run", "boot", "mnt"):
+		for name in ("bin", "sbin", "usr/bin", "etc", "dev", "sys", "proc", "run", "boot", "mnt"):
 			(tree / name).mkdir(parents=True)
 		shutil.copyfile(args.busybox, tree / "bin/busybox")
 		(tree / "bin/busybox").chmod(0o755)
+		# Genkernel chroots into the target and runs /usr/bin/test -x /sbin/init.
+		(tree / "usr/bin/test").symlink_to("../../bin/busybox")
 		write(tree / "sbin/init", """#!/bin/busybox sh
 if [ "$$" = 1 ] && /bin/busybox grep -q ' / ext4 ro,' /proc/mounts &&
 	/bin/busybox mount -t ext4 -o remount,rw /dev/vda / && echo probe > /probe &&

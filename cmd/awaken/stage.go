@@ -16,10 +16,11 @@ import (
 )
 
 const stageHelp = `awaken kernel stage --output NEW_DIR --fs ext4|xfs|btrfs --device DEVICE [--apply]
-  Custom     --kernel-tree TRUSTED_DIR --config FILE [--initramfs maize|dracut]
+  Custom     --kernel-tree TRUSTED_DIR --config FILE [--initramfs maize|dracut|genkernel]
              [--fragment FILE] [--jobs N] [--require-built-in SYMBOL ...]
   Maize      --busybox STATIC_FILE [--cryptsetup STATIC_FILE] [--lvm STATIC_FILE --lv VG/LV]
-  dracut     --device UUID=FILESYSTEM_UUID [--luks-uuid OUTER_UUID] [--lv VG/LV]
+  dracut or genkernel
+             --device UUID=FILESYSTEM_UUID [--luks-uuid OUTER_UUID] [--lv VG/LV]
   Binary     --binary-root DIR --release RELEASE --device UUID=FILESYSTEM_UUID
              [--luks-uuid OUTER_UUID] [--lv VG/LV]
   Both       [--subvol PATH] [--grub-dir DIR] [--serial] [--json | --tui]
@@ -28,6 +29,8 @@ Preview by default. --apply runs trusted build tools and creates a new tree.
 Custom builds use a clean amd64 tree. Maize is the default and needs static
 tools and the outer device. dracut uses the build environment and staged
 modules to build a generic image for the inner root filesystem UUID.
+genkernel uses the same UUID inputs, its packaged tools, and a private
+configuration, cache, and boot directory. It may compile extra utilities.
 Binary mode reuses boot/{vmlinuz-RELEASE,config-RELEASE,initramfs-RELEASE.img}
 and lib/modules/RELEASE. Verify the supplied dracut image covers your root.
 Both paths build an unsigned GRUB UEFI fallback loader for separate ext4 /boot.
@@ -51,7 +54,7 @@ func kernelAction(ctx context.Context, kind string, args []string, out, diag io.
 		f.StringVar(&from, "from", "", "bundle")
 		f.StringVar(&target, "target", "", "mounted target")
 	} else {
-		f.StringVar(&o.Initramfs, "initramfs", "", "maize, dracut or reuse")
+		f.StringVar(&o.Initramfs, "initramfs", "", "maize, dracut, genkernel, or reuse")
 		f.IntVar(&o.Jobs, "jobs", 1, "build jobs")
 		f.BoolVar(&o.Serial, "serial", false, "use ttyS0 at 115200 baud")
 		for name, p := range map[string]*string{"output": &o.Output, "kernel-tree": &o.Tree, "config": &o.Config, "fragment": &o.Fragment, "busybox": &o.BusyBox, "cryptsetup": &o.Cryptsetup, "lvm": &o.LVM, "lv": &o.LV, "subvol": &o.Subvol, "device": &o.Device, "fs": &o.FS, "grub-dir": &o.GrubDir, "release": &o.Release, "binary-root": &o.BinaryRoot, "luks-uuid": &o.LUKSUUID} {

@@ -68,7 +68,7 @@ func (s *screen) cycle(key string) {
 			s.notice = "Binary kernels reuse their image. Press c to choose a custom kernel."
 			return
 		}
-		c.Initramfs = next(c.Initramfs, []string{"maize", "dracut"})
+		c.Initramfs = next(c.Initramfs, []string{"maize", "dracut", "genkernel"})
 	case "x":
 		c.Session = next(c.Session, plan.Sessions)
 	}

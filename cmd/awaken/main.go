@@ -21,6 +21,7 @@ const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
+  awaken kernel migrate --from dracut|genkernel --cmdline FILE [--json | --tui]
   awaken kernel stage --help
   awaken kernel install --from DIR --target /mnt/gentoo [--apply] [--json | --tui]
   awaken kernel watch [--once] [--json | --tui]

@@ -99,16 +99,25 @@ func distribution(ctx context.Context, o Options, root, boot string) (string, er
 	if err != nil {
 		return "", err
 	}
-	return dracutEntry(o, boot), nil
+	return externalEntry(o, boot), nil
 }
 
-func dracutEntry(o Options, boot string) string {
+func externalEntry(o Options, boot string) string {
 	args := "root=" + o.Device + " rootfstype=" + o.FS
-	if o.LUKSUUID != "" {
-		args += " rd.luks.uuid=luks-" + o.LUKSUUID
-	}
-	if o.LV != "" {
-		args += " rd.lvm.lv=" + o.LV
+	if o.Initramfs == "genkernel" {
+		if o.LUKSUUID != "" {
+			args += " crypt_root=UUID=" + o.LUKSUUID
+		}
+		if o.LV != "" {
+			args += " dolvm"
+		}
+	} else {
+		if o.LUKSUUID != "" {
+			args += " rd.luks.uuid=luks-" + o.LUKSUUID
+		}
+		if o.LV != "" {
+			args += " rd.lvm.lv=" + o.LV
+		}
 	}
 	if o.Subvol != "" {
 		args += " rootflags=subvol=" + o.Subvol
@@ -177,7 +186,7 @@ func (m manifest) validate() error {
 		return errors.New("invalid Awaken boot bundle")
 	}
 	if m.Initramfs != "maize" && (!strings.HasPrefix(m.Device, "UUID=") || !uuid.MatchString(m.Device[5:]) || m.Encrypted != (m.LUKSUUID != "") || m.Encrypted && !uuid.MatchString(m.LUKSUUID)) {
-		return errors.New("expected a filesystem UUID and consistent dracut encryption settings")
+		return errors.New("expected a filesystem UUID and consistent encryption settings")
 	}
 	must := []string{loader, "boot/config-" + m.Release, m.Boot + "/linux", m.Boot + "/initramfs", m.Boot + "/grub.cfg"}
 	allowed := map[string]bool{}

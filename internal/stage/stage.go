@@ -91,7 +91,7 @@ func Preview(o Options) (Report, error) {
 	}
 	r.Initramfs = generator
 	if generator != "maize" && (!strings.HasPrefix(o.Device, "UUID=") || o.LUKSUUID != "" && !uuid.MatchString(o.LUKSUUID)) {
-		return r, errors.New("dracut needs --device UUID=FILESYSTEM_UUID and a valid --luks-uuid if encrypted")
+		return r, errors.New("this generator needs --device UUID=FILESYSTEM_UUID and a valid --luks-uuid if encrypted")
 	}
 	if o.BinaryRoot != "" {
 		r.Release = o.Release
@@ -115,11 +115,11 @@ func Preview(o Options) (Report, error) {
 				return r, errors.New("Maize needs --busybox and paired --lvm and --lv for LVM. Use --cryptsetup for LUKS")
 			}
 			r.Steps = append(r.Steps, "Check early boot requirements with Maize before compiling", compile, "Generate a Maize initramfs with built-in early drivers")
-		case "dracut":
+		case "dracut", "genkernel":
 			if o.BusyBox != "" || o.LVM != "" || o.Cryptsetup != "" {
-				return r, errors.New("dracut uses tools from the build environment. Omit --busybox, --lvm and --cryptsetup")
+				return r, fmt.Errorf("%s uses tools from the build environment. Omit --busybox, --lvm and --cryptsetup", generator)
 			}
-			r.Steps = append(r.Steps, "Check dracut and kernel support for the selected root", compile, "Generate a generic dracut image for the staged release. Inspect early drivers and firmware")
+			r.Steps = append(r.Steps, "Check "+generator+" and kernel support for the selected root", compile, "Generate a "+generator+" image for the staged release. Inspect early drivers and firmware")
 		}
 	}
 	r.Steps = append(r.Steps, "Build standalone x86_64 GRUB for the UEFI fallback path", "Publish a new boot tree without changing firmware or mounted boot files")
@@ -166,13 +166,16 @@ func stage(ctx context.Context, o Options, log io.Writer, run runner) (Report, e
 	var entry string
 	if r.Mode == "custom" {
 		r.Release, err = build(ctx, o, dir, root, log, run, func(config string) error {
-			if r.Initramfs == "dracut" {
+			if r.Initramfs != "maize" {
 				v, e := resolved(dir, nil)
 				if e != nil {
 					return e
 				}
-				if _, e = dracutOptions(o, v); e != nil {
+				if _, e = earlyDrivers(o, v); e != nil {
 					return e
+				}
+				if r.Initramfs == "genkernel" {
+					return checkGenkernel(ctx, dir, log, run)
 				}
 				return run(ctx, dir, log, "dracut", "--version")
 			}
@@ -189,9 +192,12 @@ func stage(ctx context.Context, o Options, log io.Writer, run runner) (Report, e
 		if err = copyFile(filepath.Join(dir, ".config"), cfg); err != nil {
 			return r, err
 		}
-		if r.Initramfs == "dracut" {
+		switch r.Initramfs {
+		case "genkernel":
+			entry, err = genkernel(ctx, o, dir, root, boot, r.Release, log, run)
+		case "dracut":
 			entry, err = dracut(ctx, o, dir, root, boot, r.Release, log, run)
-		} else {
+		default:
 			entry, err = maize(ctx, o, dir, boot, cfg, true, run)
 		}
 	} else {

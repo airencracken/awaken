@@ -127,6 +127,10 @@ func TestInitramfsChoice(t *testing.T) {
 		t.Fatal("lost preference")
 	}
 	key('d')
+	if s.boot.Choices.Initramfs != "genkernel" || !strings.Contains(s.View().Content, "genkernel builds") {
+		t.Fatal(s.View().Content)
+	}
+	key('d')
 	if s.boot.Choices.Initramfs != "maize" {
 		t.Fatal(s.boot.Choices)
 	}

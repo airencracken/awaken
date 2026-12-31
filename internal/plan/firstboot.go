@@ -47,10 +47,10 @@ func Initramfs(kernel, selection string) (string, error) {
 	switch selection {
 	case "", "maize":
 		return "maize", nil
-	case "dracut":
-		return "dracut", nil
+	case "dracut", "genkernel":
+		return selection, nil
 	default:
-		return "", fmt.Errorf("choose --initramfs maize or dracut for a custom kernel")
+		return "", fmt.Errorf("choose --initramfs maize, dracut, or genkernel for a custom kernel")
 	}
 }
 
@@ -215,7 +215,7 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		case symbol == "CONFIG_USER_NS":
 			status = "review"
 		case value == "m" && modular == early && c.Initramfs == "maize":
-			reason += ". Build in for Maize or choose dracut and check the image"
+			reason += ". Build in for Maize or choose another generator and check the image"
 			p.Blocked = true
 		case value == "m" && modular != "":
 			status = modular
@@ -275,9 +275,12 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		p.Preview = append(p.Preview, map[string]string{"xfs": "sys-fs/xfsprogs", "btrfs": "sys-fs/btrfs-progs"}[c.FS])
 		check("CONFIG_"+strings.ToUpper(c.FS)+"_FS", "mount root", early)
 	}
-	if c.Initramfs == "dracut" {
-		p.Preview = append(p.Preview, "sys-kernel/dracut")
-		p.Checklist = append(p.Checklist, "Run staging where dracut and the requested storage tools are installed. Check the image with lsinitrd.")
+	if c.Initramfs == "dracut" || c.Initramfs == "genkernel" {
+		p.Preview = append(p.Preview, "sys-kernel/"+c.Initramfs)
+		p.Checklist = append(p.Checklist, "Run staging where "+c.Initramfs+" and the requested storage tools are installed. Inspect the resulting image before booting.")
+	}
+	if c.Initramfs == "genkernel" {
+		p.Checklist = append(p.Checklist, "Check /usr/bin/test and /sbin/init on the target. Genkernel checks init from inside the mounted root.")
 	}
 	if c.Kernel == "binary" {
 		p.Use = append(p.Use, "sys-kernel/installkernel dracut -ugrd")
