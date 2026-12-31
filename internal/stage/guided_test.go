@@ -109,7 +109,7 @@ func TestFreshStage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := fresh(root, s); err != nil {
+	if err := fresh(root, s, "ext4"); err != nil {
 		t.Fatal(err)
 	}
 	const conf = "etc/ssh/sshd_config"
@@ -121,7 +121,7 @@ func TestFreshStage(t *testing.T) {
 		if err := root.WriteFile(conf, append([]byte(prefix+"\n"), stock...), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if fresh(root, s) == nil {
+		if fresh(root, s, "ext4") == nil {
 			t.Errorf("accepted SSH directive before drop-ins: %s", prefix)
 		}
 	}
@@ -132,7 +132,7 @@ func TestFreshStage(t *testing.T) {
 		if err := root.WriteFile(name, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if fresh(root, s) == nil {
+		if fresh(root, s, "ext4") == nil {
 			t.Errorf("accepted %s", name)
 		}
 		if err := root.Remove(name); err != nil {
@@ -142,7 +142,7 @@ func TestFreshStage(t *testing.T) {
 	if err := root.WriteFile("etc/fstab", []byte(" UUID=old / ext4 defaults 0 0\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if fresh(root, s) == nil {
+	if fresh(root, s, "ext4") == nil {
 		t.Fatal("active fstab")
 	}
 }

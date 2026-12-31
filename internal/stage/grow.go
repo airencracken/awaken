@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/airencracken/awaken/internal/plan"
 	"golang.org/x/sys/unix"
 )
 
@@ -33,7 +34,7 @@ type table struct {
 	Partitions                    []partition
 }
 
-// Only the plain ext4 disk assembled by rehearse-kernel.py is supported.
+// Only the plain disk assembled by rehearse-kernel.py is supported.
 // Leave at least a MiB for the backup GPT. A retry can encounter the new
 // partition size with the old kernel view or a still-small filesystem.
 func growthSize(t table, sectors uint64) (uint64, error) {
@@ -72,7 +73,10 @@ func expectValue(path, want string) error {
 }
 
 func diskTool(ctx context.Context, input string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/"+name, args...)
+	if !strings.HasPrefix(name, "/") {
+		name = "/usr/bin/" + name
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/usr/sbin:/bin:/sbin"}
 	cmd.Stdin = strings.NewReader(input)
 	data, err := cmd.Output()
@@ -98,18 +102,88 @@ func diskTable(ctx context.Context) (table, error) {
 	return dump.PartitionTable, nil
 }
 
-func growRoot(ctx context.Context, id string) error {
+// Only the trusted template chooses a filesystem. A helper supplied to the
+// builder lives outside the package manager's paths.
+func resizeCommand(root *os.Root, fs string) (string, []string, error) {
+	var name string
+	var args []string
+	switch fs {
+	case "ext4":
+		name, args = "resize2fs", []string{"/dev/vda3"}
+	case "xfs":
+		name, args = "xfs_growfs", []string{"-d", "/"}
+	case "btrfs":
+		name, args = "btrfs", []string{"filesystem", "resize", "max", "/"}
+	default:
+		return "", nil, errors.New("root growth supports ext4, XFS, and Btrfs")
+	}
+	for _, prefix := range []string{"usr/local/libexec/awaken-growth/", "usr/bin/", "usr/sbin/"} {
+		path := prefix + name
+		fi, err := root.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0111 == 0 || fi.Size() == 0 {
+			return "", nil, fmt.Errorf("expected an executable file at %s", path)
+		}
+		return "/" + path, args, nil
+	}
+	return "", nil, fmt.Errorf("install %s in the image before enabling root growth", name)
+}
+
+// Btrfs assigns anonymous device numbers to subvolumes. Check the mount
+// source and require exactly device 1, the target of 'resize max'.
+func checkBtrfs(sys string) error {
+	for dir, want := range map[string]string{"devices": "vda3", "devinfo": "1"} {
+		entries, err := os.ReadDir(sys + "/" + dir)
+		if err != nil || len(entries) != 1 || entries[0].Name() != want {
+			return errors.New("expected a single Btrfs device on vda3 with ID 1")
+		}
+	}
+	return nil
+}
+
+func growRoot(ctx context.Context, p cloudPolicy) error {
+	id := p.RootUUID
 	if !uuid.MatchString(id) {
 		return errors.New("missing root UUID")
 	}
-	for i, path := range []string{"/boot/efi", "/boot", "/"} {
+	base, err := os.OpenRoot("/")
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	tool, args, err := resizeCommand(base, p.Filesystem)
+	if err != nil {
+		return err
+	}
+	mount, err := plan.RunningRoot()
+	if err != nil {
+		return err
+	}
+	if mount.ReadOnly || mount.Filesystem != p.Filesystem || mount.Root != "/"+p.Subvol {
+		return errors.New("running root differs from the template filesystem or subvolume")
+	}
+	paths := []string{"/boot/efi", "/boot", "/"}
+	if p.Filesystem == "btrfs" {
+		actual, err := blockID(mount.Source)
+		want, e := blockID("/dev/vda3")
+		if err != nil || e != nil || actual != want {
+			return errors.New("expected Btrfs root on /dev/vda3")
+		}
+		if err = checkBtrfs("/sys/fs/btrfs/" + strings.ToLower(id)); err != nil {
+			return err
+		}
+		paths = paths[:2]
+	}
+	for i, path := range paths {
 		var m, d unix.Stat_t
 		dev := "/dev/vda" + strconv.Itoa(i+1)
 		if unix.Stat(path, &m) != nil || unix.Stat(dev, &d) != nil || d.Mode&unix.S_IFMT != unix.S_IFBLK || m.Dev != d.Rdev {
 			return fmt.Errorf("expected %s mounted on %s", dev, path)
 		}
 	}
-	for field, want := range map[string]string{"UUID": id, "TYPE": "ext4"} {
+	for field, want := range map[string]string{"UUID": id, "TYPE": p.Filesystem} {
 		data, err := diskTool(ctx, "", "blkid", "-p", "-s", field, "-o", "value", "/dev/vda3")
 		if err != nil || strings.TrimSpace(string(data)) != want {
 			return fmt.Errorf("unexpected root %s", field)
@@ -168,6 +242,6 @@ func growRoot(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	_, err = diskTool(ctx, "", "resize2fs", "/dev/vda3")
+	_, err = diskTool(ctx, "", tool, args...)
 	return err
 }

@@ -170,10 +170,12 @@ start() {
 // The policy is installed in the trusted template. The seed cannot choose
 // an account, authorize root, select a disk, or request partition changes.
 type cloudPolicy struct {
-	User     string
-	RootUUID string
-	Grow     bool
-	RootSSH  bool
+	User       string
+	RootUUID   string
+	Filesystem string
+	Subvol     string
+	Grow       bool
+	RootSSH    bool
 }
 
 func atomicFile(path string, data []byte, mode os.FileMode) error {
@@ -238,7 +240,7 @@ func CloudInit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return initialize(stateDir, p, seed, func() error { return growRoot(ctx, p.RootUUID) }, func(host string) error {
+	return initialize(stateDir, p, seed, func() error { return growRoot(ctx, p) }, func(host string) error {
 		if err := atomicFile("/etc/hostname", []byte(host+"\n"), 0644); err != nil {
 			return err
 		}

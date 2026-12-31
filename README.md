@@ -406,16 +406,17 @@ after installation and `ARISE-PASS` after reboot. The second check verifies
 each package's installed files and its entry in `/var/lib/portage/world`.
 Arise itself runs from `/awaken-lab` as a test tool.
 
-Run `python3 scripts/test_rehearse_kernel.py` for fast checks without QEMU.
+Run `python3 -B -m unittest discover -s scripts` for checks without booting
+a guest. Install `qemu-img` to include the QCOW2 round trip.
 
 ### Build a bootable image and a stage4
 
 Run as an ordinary user. The image builder creates an amd64 UEFI guest
-from a trusted OpenRC stage3. Use a plain ext4 bundle staged with
+from a trusted OpenRC stage3. Use a plain ext4, XFS, or Btrfs bundle staged with
 `--device UUID=...`, a unique filesystem UUID, and `--serial`. Include
 GPT, VirtIO PCI, block, and network drivers, IPv4, and packet sockets
-in the kernel. The rehearsal passphrase must never ship in an image,
-so encrypted rehearsal layouts are refused.
+in the kernel. LVM and LUKS remain rehearsal-only layouts. Encrypted
+rehearsals use a disposable test passphrase.
 
 For example, start with a full kernel config and a static BusyBox.
 Keep the same UUID when you repeat this preview with `--apply`.
@@ -429,9 +430,12 @@ bin/awaken kernel stage --kernel-tree /usr/src/linux --config ./cloud.config \
   --require-built-in INET --require-built-in PACKET --output ./cloud-boot
 ```
 
-In addition to the rehearsal dependencies, install sfdisk and debugfs,
-use QEMU with user networking, and allow 24 GiB free under the output
-parent. Use a fresh directory name. Only give the builder a public key.
+Install sfdisk in addition to the rehearsal dependencies. Use QEMU with
+user networking and allow 24 GiB free under the output parent. Choose a
+new directory name. Only give the builder a public key. Add `--qcow2`
+with `qemu-img` installed to export both formats. The builder checks the
+QCOW2 structure, compares its contents with the raw disk, and boots a
+writable overlay backed by the QCOW2 file.
 
 ```sh
 python3 scripts/rehearse-kernel.py --bundle ./cloud-boot --awaken ./bin/awaken \
@@ -449,17 +453,18 @@ add `--allow-root-key` if this key should also grant root access.
 
 | Output | Use |
 | --- | --- |
-| `gentoo.raw` | Single GPT disk with an EFI partition, ext4 boot, and ext4 root. Use UEFI with Secure Boot off, VirtIO, and DHCP. |
+| `gentoo.raw` | Single GPT disk with an EFI partition, ext4 boot, and the selected root filesystem. Use UEFI with Secure Boot off, VirtIO, and DHCP. |
+| `gentoo.qcow2` | Standalone disk with no backing file, requested with `--qcow2`. |
 | `stage4.tar` | Pre-boot filesystem archive with package records, boot files, and the configured login. Review with `awaken plan --stage4` before restoring. |
-| `SHA512SUMS` | Checksums of both artifacts. Authenticate the source separately. |
+| `SHA512SUMS` | Checksums of every published artifact. Authenticate the source separately. |
 
-The test boots a second disk with a temporary startup probe and restricted
-QEMU networking. It checks the mounts, hostname, user, DHCP address,
+The installer kernel mounts a disposable copy to add a startup probe.
+The test boots that copy with restricted QEMU networking. It checks the mounts, hostname, user, DHCP address,
 SSH service, and optional packages before publishing the directory.
 It allows 30 seconds for DHCP after the service starts. The archive check
 rejects unexpected authorized keys, SSH host keys, a machine ID, and
 leftover test files.
-The raw disk and tar are captured before SSH host keys are generated.
+All exports are captured before SSH host keys are generated.
 By default they contain your hostname, authorized public key, and filesystem UUIDs.
 Treat them as private, single-machine artifacts. A tar archive needs a
 restore step and matching filesystem UUIDs before booting. The builder does
@@ -484,11 +489,11 @@ python3 scripts/rehearse-kernel.py --bundle ./cloud-boot --awaken ./bin/awaken \
 Use `--kvm` for trusted inputs on an amd64 host with working KVM. The
 default uses software emulation. The builder boots a disposable copy
 with the generated `seed.img` and checks expansion on an extra 512 MiB
-when requested. The raw disk and tar keep a placeholder hostname and
-contain no seed key. Both retain the login name, root access policy, and
+when requested. The disks and tar keep a placeholder hostname and
+contain no seed key. They retain the login name, root access policy, and
 filesystem UUIDs. Keep disks cloned from this template on separate guests.
 
-1. Keep `gentoo.raw` pristine. Import a copy as a UEFI VirtIO disk
+1. Keep the original raw or QCOW2 disk pristine. Import a copy as a UEFI VirtIO disk
    (`/dev/vda`, 512-byte sectors). Increase its virtual capacity before
    first boot if you opted into growth. Use VirtIO networking with DHCP.
 2. Attach `seed.img` as the **second, read-only VirtIO disk** (`/dev/vdb`).
@@ -522,11 +527,47 @@ the original identity. A pending record protects interrupted setup
 from key substitution. Successful setup saves the instance ID, hostname,
 and fingerprint in `/var/lib/awaken-cloud/instance.json`.
 
-Growth only supports the builder's three-partition GPT layout with plain
-ext4 on `/dev/vda3` and a disk up to 16 TiB. The service checks the mounted
-devices, root UUID, and partition layout before using sfdisk, partx, and
-resize2fs. It never shrinks a partition. The builder does not upload
-images or configure a provider.
+Growth requires the builder's three-partition GPT layout with a plain
+root on `/dev/vda3` and a disk up to 16 TiB. The service checks the mounted
+devices, filesystem, root UUID, resize tool, and partition layout before
+using sfdisk and partx. It never shrinks a partition.
+
+| Root | Stage the bundle with | Resize tool in the guest |
+| --- | --- | --- |
+| ext4 | `--fs ext4` | `resize2fs` |
+| XFS | `--fs xfs` | `xfs_growfs` |
+| Btrfs | `--fs btrfs` and optionally `--subvol @/root` | `btrfs` on a single-device filesystem |
+
+Install the tool in the guest or supply a trusted static executable to
+the builder with `--xfs-growfs ./xfs_growfs` or `--btrfs ./btrfs`.
+A Btrfs subvolume always requires the builder's `--btrfs` argument.
+When growth is enabled, supplied tools stay in the image under
+`/usr/local/libexec/awaken-growth/`. Maintain those copies yourself.
+
+### Rehearse a deployment locally
+
+Use the template above with the matching login and filesystem. Install
+OpenSSH client tools, mtools, dosfstools, and `qemu-img`. Use only trusted
+images and firmware.
+The test verifies the disk against the adjacent `SHA512SUMS`, creates
+temporary keys and 6 GiB overlays, and forwards SSH on loopback only.
+
+```sh
+python3 scripts/rehearse-cloud.py --disk ./fleet/gentoo.raw \
+  --firmware "$ovmf" --awaken ./bin/awaken --user alex --fs ext4 --grow-root
+```
+
+Choose `gentoo.qcow2` to test that export. Match `--subvol` to the bundle.
+Omit `--grow-root` to expect a fixed 4 GiB partition. Add `--kvm` for
+acceleration or `--json` for machine-readable results.
+
+The first guest must keep SSH disabled without a seed. A second guest
+must accept its own key and reject the other key across three boots
+with the original, replaced, and detached seed. The final guest must
+accept the other key and generate a different SSH host key. The test
+checks the mounted filesystem, subvolume, partition size, and usable
+capacity over SSH. It stops disposable VMs after syncing the filesystem.
+It does not upload images or configure a provider.
 
 ### Boot test coverage
 
@@ -563,12 +604,22 @@ the configured user key, denied root SSH, and generated distinct SSH host
 keys. A separate run verified the explicit `--allow-root-key` option.
 These tests ran on QEMU with OVMF. Cloud provider imports remain untested.
 
-In a separate KVM trial, an Awaken NoCloud guest expanded a 4 GiB
-ext4 root on a 6 GiB disk. The original key and hostname still worked
-after a reboot with another seed and a reboot without one. A fresh
-guest with no seed kept SSH stopped. A second template with growth off
-kept its 4 GiB partition and accepted a separately generated seed.
-The trials used local VirtIO disks and DHCP.
+The [deployment rehearsal](#rehearse-a-deployment-locally) passed all
+20 boots on local QEMU 10.0.13 with KVM, OVMF, VirtIO, and DHCP. Each
+template started with a 4 GiB root on a disk enlarged to 6 GiB. The
+reported sizes below are partition sizes before filesystem overhead.
+
+| Template | Root | Growth | Root after boot | Boots passed |
+| --- | --- | --- | ---: | ---: |
+| Raw | ext4 | Off | 4,096 MiB | 5/5 |
+| QCOW2 | ext4 | On | 5,758 MiB | 5/5 |
+| QCOW2 | XFS | On | 5,758 MiB | 5/5 |
+| QCOW2 | Btrfs `@/root` | On | 5,758 MiB | 5/5 |
+
+Each QCOW2 file passed `qemu-img check` and compared equal to its raw
+disk. All four stage4 archives retained their expected UUID mounts and
+growth settings. The ext4 QCOW2 build also verified the two offline
+Arise packages after boot.
 
 Changing only the EFI filesystem ID on a copy of the encrypted Btrfs guest
 still let GRUB boot. The rehearsal caught the missing `/boot/efi` mount.

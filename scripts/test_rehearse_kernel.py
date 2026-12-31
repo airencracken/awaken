@@ -259,6 +259,15 @@ esac
 			with self.assertRaisesRegex(RuntimeError, marker.decode()):
 				lab["confirm"](log + b"missing " + marker + b"\n", [b"INSTALL-PASS", marker])
 
+	def test_serial_kernel_message_before_newline(self):
+		confirm = lab["confirm"]
+		markers = [b"STAGE3-PASS"]
+		log = b"STAGE3-PASS[   20.513603] EXT4-fs (vdd): unmounting filesystem\r\n\r\n"
+		confirm(log, markers)
+		for bad in (b"missing "+log, b"STAGE3-PASS[failed]\n", b"STAGE3-PASS extra\n"):
+			with self.assertRaisesRegex(RuntimeError, "STAGE3-PASS"):
+				confirm(bad, markers)
+
 	def test_failed_service_blocks_openrc_pass(self):
 		markers = [b"OPENRC-PASS"]
 		lab["confirm"](b"[ ok ]\r\nOPENRC-PASS\r\n", markers)
@@ -274,12 +283,19 @@ esac
 			args = SimpleNamespace(nocloud=False, grow_root=False, user="tester", hostname="server-1", image=d / "out",
 				authorized_key=key, stage3=d / "stage", package=None, allow_root_key=False)
 			info = dict(root_device="UUID="+FS, filesystem="ext4")
-			lab["image_settings"](args, info)
+			for fs in ("ext4", "btrfs", "xfs"):
+				lab["image_settings"](args, info | dict(filesystem=fs))
+				mount = dict(filesystem=fs, subvolume="@/root" if fs == "btrfs" else "")
+				for packages in (True, False):
+					probe = lab["probe_script"](mount, packages)
+					subprocess.run(["sh", "-n"], input=probe, text=True, check=True)
+					self.assertEqual("/dev/vdb" in probe, packages)
+					self.assertEqual("subvol=@/root" in probe, fs == "btrfs")
 			key.write_text("-----BEGIN OPENSSH PRIVATE KEY-----")
 			with self.assertRaises(ValueError):
 				lab["login_key"](key)
 			key.write_bytes(args.login_key)
-			for change in (dict(encrypted=True), dict(logical_volume="vg/lv"), dict(root_device="/dev/vda"), dict(filesystem="xfs")):
+			for change in (dict(encrypted=True), dict(logical_volume="vg/lv"), dict(root_device="/dev/vda"), dict(filesystem="f2fs")):
 				with self.subTest(change=change), self.assertRaises(ValueError):
 					lab["image_settings"](args, info | change)
 			for user in ("root", "abc;reboot", "-h", "$(id)"):
@@ -329,7 +345,7 @@ esac
 	def test_cloud_trial_grows_only_the_copy(self):
 		with tempfile.TemporaryDirectory() as tmp:
 			d = Path(tmp)
-			args = SimpleNamespace(image=d / "out", firmware="firmware", package=None, nocloud=True, grow_root=True)
+			args = SimpleNamespace(qcow2=False, image=d / "out", firmware="firmware", package=None, nocloud=True, grow_root=True)
 			image, stage, trial, seed = [d / name for name in ("gentoo.raw", "stage4.tar", "trial.raw", "seed.img")]
 			for path in (image, stage, trial, seed):
 				path.write_bytes(b"test")
@@ -441,7 +457,7 @@ exit "$status"
 			with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
 				d = Path(tmp)
 				dest = d / "out"
-				args = SimpleNamespace(nocloud=False, image=dest, firmware="firmware", package=["app-arch/lz4"])
+				args = SimpleNamespace(qcow2=False, nocloud=False, image=dest, firmware="firmware", package=["app-arch/lz4"])
 				artifacts = [d / "gentoo.raw", d / "stage4.tar"]
 				for path in artifacts:
 					path.write_bytes(path.name.encode())

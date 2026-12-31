@@ -73,7 +73,11 @@ def console(cmd, unlock, timeout=150):
 def confirm(log, expected):
 	lines = log.splitlines()
 	for marker in expected:
-		if marker not in lines:
+		# printk can interleave a timestamped message between a shell
+		# write and its newline. Still require the whole marker at column 0.
+		if marker not in lines and not any(
+				line.startswith(marker) and re.match(rb"\[ *\d+\.\d{6}\] ", line[len(marker):])
+				for line in lines):
 			raise RuntimeError(f"missing guest confirmation {marker!r}")
 	if b"OPENRC-PASS" in expected:
 		plain = re.sub(rb"\x1b\[[0-9;]*m", b"", log)
@@ -94,7 +98,8 @@ def vm(args, disks, extra, expected, unlock=False):
 	cmd.extend(extra)
 	for image in disks:
 		# All files are created below the private working directory.
-		cmd.extend(["-drive", f"file={image},if=virtio,format=raw"])
+		fmt = "qcow2" if image.suffix == ".qcow2" else "raw"
+		cmd.extend(["-drive", f"file={image},if=virtio,format={fmt}"])
 	# The installer may encrypt a full XFS seed or verify a multi-GiB tar
 	# under software emulation. Use a shorter deadline for the actual boot.
 	timeout = 180
@@ -358,9 +363,10 @@ def stage3_guest(d, args, disks, tree, info, uid, boot_id, esp_id):
 		checks = "true"
 		if args.grow_root:
 			checks = """[ "$(cat /sys/block/vda/vda3/size)" = 9437184 ] &&
-	[ "$(stat -f -c %b /)" -gt 1048576 ] && echo GROW-PASS"""
+	[ "$(( $(stat -f -c %b /) * $(stat -f -c %S /) ))" -gt 4294967296 ] && echo GROW-PASS"""
 		verify = f"""[ "$(hostname)" = "{args.hostname}" ] &&
 	id {args.user} &&
+	[ "$(findmnt -nro FSROOT /)" = "/{info.get('subvolume', '')}" ] &&
 	[ -s {key} ] &&
 	{checks} &&
 	rc-service sshd status &&
@@ -425,9 +431,9 @@ def login_key(path):
 def image_settings(args, info):
 	if not args.stage3 or not args.user or not args.hostname or not args.authorized_key:
 		raise ValueError("--image needs --stage3, --hostname, --user, and --authorized-key")
-	if (info.get("filesystem") != "ext4" or info.get("encrypted") or info.get("logical_volume")
+	if (info.get("filesystem") not in ("ext4", "xfs", "btrfs") or info.get("encrypted") or info.get("logical_volume")
 			or not info.get("root_device", "").startswith("UUID=")):
-		raise ValueError("image export needs a plain ext4 bundle with a filesystem UUID")
+		raise ValueError("image export needs a plain ext4, XFS, or Btrfs bundle with a filesystem UUID")
 	if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}", args.user) or args.user == "root":
 		raise ValueError("choose a new non-root login")
 	if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", args.hostname) or args.hostname == "localhost":
@@ -531,23 +537,52 @@ def trim_tar(path, args=None):
 		raw.truncate(end + 1024)
 
 
-def export_image(args, d, disks):
+def probe_script(info, packages):
+	# storage() already validated the mount arguments. Run on the trial only.
+	fs = info["filesystem"]
+	opts = "-o subvol="+info["subvolume"] if info.get("subvolume") else ""
+	extra = "true"
+	if packages:
+		extra = """mkdir /media &&
+	mount -t ext4 -o ro /dev/vdb /media &&
+	mkdir /mnt/awaken-lab &&
+	cp /media/awaken-lab/arise /media/awaken-lab/packages /media/awaken-lab/verify /mnt/awaken-lab/ &&
+	umount /media"""
+	return f"""#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox mount -t devtmpfs devtmpfs /dev &&
+	/bin/busybox mount -t proc proc /proc &&
+	/bin/busybox --install -s /bin &&
+	mount -t {fs} {opts} /dev/vda3 /mnt &&
+	cp /verify.start /mnt/etc/local.d/awaken.start &&
+	{extra} &&
+	sync && umount /mnt && echo PROBE-PASS
+/bin/busybox reboot -f
+"""
+
+
+def convert_disk(image):
+	target = image.with_suffix(".qcow2")
+	run("qemu-img", "convert", "-f", "raw", "-O", "qcow2", "-o", "compat=1.1", image, target)
+	run("qemu-img", "check", "-f", "qcow2", target)
+	run("qemu-img", "compare", "-f", "raw", "-F", "qcow2", image, target)
+	return target
+
+
+def export_image(args, d, disks, installer):
 	root, boot, esp, *_, stage = disks
 	trim_tar(stage, args)
 	image = d / "gentoo.raw"
 	assemble(image, [esp, boot, root])
-	# Only the separate boot test receives the shutdown hook. The two outputs
-	# remain unbooted and have no test services or generated SSH host keys.
-	def inject(command):
-		run("debugfs", "-w", "-R", command, "root.raw", cwd=d)
-
-	inject("write tree/verify.start /etc/local.d/awaken.start")
-	if args.package:
-		inject("mkdir /awaken-lab")
-		for name in ("arise", "packages", "verify"):
-			inject(f"write incoming/awaken-lab/{name} /awaken-lab/{name}")
-	trial = d / "trial.raw"
-	assemble(trial, [esp, boot, root])
+	# Never mount or boot the published image writable.
+	if args.qcow2:
+		target = convert_disk(image)
+		trial = d / "trial.qcow2"
+		run("qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", target, trial)
+	else:
+		trial = d / "trial.raw"
+		shutil.copyfile(image, trial)
+	vm(args, [trial] + ([d / "archive.raw"] if args.package else []), installer, [b"PROBE-PASS"])
 	verify_and_publish(args, d, image, stage, trial)
 
 
@@ -559,6 +594,8 @@ def verify_and_publish(args, d, image, stage, trial):
 	options = ["-bios", args.firmware, "-boot", "order=c,strict=on",
 		"-netdev", "user,id=nic,restrict=on", "-device", "virtio-net-pci,netdev=nic,romfile="]
 	artifacts = [image, stage]
+	if args.qcow2:
+		artifacts.append(image.with_suffix(".qcow2"))
 	if args.nocloud:
 		seed = d / "seed.img"
 		artifacts.append(seed)
@@ -566,8 +603,11 @@ def verify_and_publish(args, d, image, stage, trial):
 		options += ["-drive", f"file={seed},if=none,id=seed,readonly=on,format=raw",
 			"-device", "virtio-blk-pci,drive=seed,addr=0x10"]
 		if args.grow_root:
-			with trial.open("r+b") as f:
-				f.truncate(trial.stat().st_size + (512 << 20))
+			if args.qcow2:
+				run("qemu-img", "resize", "-f", "qcow2", trial, "+512M")
+			else:
+				with trial.open("r+b") as f:
+					f.truncate(trial.stat().st_size + (512 << 20))
 			checks.append(b"GROW-PASS")
 	vm(args, [trial], options, checks)
 	result = d / "result"
@@ -578,7 +618,7 @@ def verify_and_publish(args, d, image, stage, trial):
 			with artifact.open("rb") as src:
 				print(hashlib.file_digest(src, "sha512").hexdigest(), " "+artifact.name, file=sums)
 			artifact.rename(result / artifact.name)
-	# Publish only a complete, tested pair on the destination filesystem.
+	# Publish only a complete, tested set on the destination filesystem.
 	libc = ctypes.CDLL(None, use_errno=True)
 	if libc.renameat2(-100, os.fsencode(result), -100, os.fsencode(args.image), 1):
 		raise OSError(ctypes.get_errno(), "cannot publish new image directory")
@@ -589,7 +629,7 @@ def main():
 	parser = argparse.ArgumentParser(description=__doc__)
 	for name in ("bundle", "awaken", "busybox", "firmware"):
 		parser.add_argument("--" + name, type=lambda s: Path(s).resolve(strict=True), required=True)
-	for name in ("lvm", "cryptsetup", "btrfs"):
+	for name in ("lvm", "cryptsetup"):
 		parser.add_argument("--" + name, type=lambda s: Path(s).resolve(strict=True), help="static fixture tool for the installer guest")
 	parser.add_argument("--stage3", type=Path, help="trusted amd64 OpenRC stage3.tar.xz for a full userspace boot")
 	parser.add_argument("--sha512", help="verified SHA-512 for the compressed stage3")
@@ -597,6 +637,11 @@ def main():
 	parser.add_argument("--repository", type=Path, help="small trusted Gentoo repository with the target profile")
 	parser.add_argument("--binpkgs", type=Path, help="trusted local binary package cache for the target")
 	parser.add_argument("--package", action="append", type=package_name, help="new category/package to install and check after boot")
+	parser.add_argument("--qcow2", action="store_true", help="also export and boot-test a standalone QCOW2 disk")
+	parser.add_argument("--btrfs", type=lambda s: Path(s).resolve(strict=True),
+		help="trusted static btrfs for subvolume creation and, with --grow-root, first-boot growth")
+	parser.add_argument("--xfs-growfs", type=lambda s: Path(s).resolve(strict=True),
+		help="trusted static xfs_growfs to include for first-boot growth")
 	parser.add_argument("--image", type=Path, help="export a new GPT image and pre-boot stage4 directory")
 	parser.add_argument("--user", help="new wheel account for the image")
 	parser.add_argument("--hostname", help="lowercase hostname for the image")
@@ -609,6 +654,8 @@ def main():
 	parser.add_argument("--rom-dir")
 	parser.add_argument("--bios")
 	args = parser.parse_args()
+	if args.qcow2 and (not args.image or not shutil.which("qemu-img")):
+		parser.error("--qcow2 requires --image and qemu-img")
 	if args.grow_root and not args.nocloud:
 		parser.error("--grow-root requires --nocloud")
 	if args.nocloud and not args.image:
@@ -634,6 +681,15 @@ def main():
 		required.append("lvm")
 	if info.get("subvolume"):
 		required.append("btrfs")
+	helper = None
+	if args.grow_root:
+		helper = {"xfs": "xfs_growfs", "btrfs": "btrfs"}.get(info["filesystem"])
+		if helper and not getattr(args, helper):
+			helper = None  # Require an installed tool in the stage3 instead.
+		if helper and helper not in required:
+			required.append(helper)
+	if args.xfs_growfs and helper != "xfs_growfs":
+		parser.error("--xfs-growfs requires --grow-root and an XFS bundle")
 	for tool in required:
 		if not getattr(args, tool):
 			parser.error(f"supply a static --{tool} to prepare this guest")
@@ -708,6 +764,14 @@ def main():
 	! awaken kernel install --from /bundle --target /mnt --apply"""
 		if args.image:
 			install_boot = image_install(args, tree, disks, boot_id, esp_id)
+			if helper:
+				version = "-V" if helper == "xfs_growfs" else "version"
+				install_boot = f"""/bin/{helper} {version} &&
+	mkdir -p /mnt/usr/local/libexec &&
+	mkdir /mnt/usr/local/libexec/awaken-growth &&
+	cp /bin/{helper} /mnt/usr/local/libexec/awaken-growth/ &&
+	{install_boot}"""
+			write(tree / "probe", probe_script(info, args.package))
 			checks.append(b"STAGE4-PASS")
 		checks.append(b"INSTALL-PASS")
 		shutil.copyfile(args.awaken, tree / "bin/awaken")
@@ -748,11 +812,13 @@ $bb reboot -f
 			run("cpio", "-o", "-H", "newc", "--null", "--owner=0:0", cwd=tree,
 				input=("\0".join(names)+"\0").encode(), stdout=f)
 		print(f"Preparing {fs} on disposable guest disks...", flush=True)
-		vm(args, disks,
-			(["-bios", args.bios] if args.bios else []) + ["-kernel", args.bundle / info["boot"] / "linux", "-initrd", archive,
-			"-append", "console=ttyS0,115200 rdinit=/init reboot=k panic=1"], checks)
+		def installer(entry):
+			return (["-bios", args.bios] if args.bios else []) + [
+				"-kernel", args.bundle / info["boot"] / "linux", "-initrd", archive,
+				"-append", f"console=ttyS0,115200 loglevel=4 rdinit=/{entry} reboot=k panic=1"]
+		vm(args, disks, installer("init"), checks)
 		if args.image:
-			return export_image(args, d, disks)
+			return export_image(args, d, disks, installer("probe"))
 		# Keep /dev/vda stable and let Linux see both boot disks even without ATA.
 		boot_checks = [b"ROOT-PASS"]
 		if args.stage3:

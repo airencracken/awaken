@@ -106,6 +106,28 @@ func inspectTarget(name string) (Target, error) {
 	return t, nil
 }
 
+// RunningRoot identifies the visible root for first-boot verification.
+// Installation targets still pass through inspectTarget's live-root refusal.
+func RunningRoot() (Mount, error) {
+	var st unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, "/", 0, unix.STATX_MNT_ID, &st); err != nil {
+		return Mount{}, err
+	}
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return Mount{}, err
+	}
+	defer f.Close()
+	t := Target{Path: "/"}
+	if err = t.mounts(f, int(st.Mnt_id)); err != nil {
+		return Mount{}, err
+	}
+	if t.Mount == nil {
+		return Mount{}, errors.New("missing running root mount")
+	}
+	return *t.Mount, nil
+}
+
 var unescape = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, "\\")
 
 func (t *Target) mounts(r io.Reader, id int) error {

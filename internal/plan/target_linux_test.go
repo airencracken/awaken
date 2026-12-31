@@ -105,3 +105,13 @@ func TestInstallMountBoundary(t *testing.T) {
 		t.Fatal("missing ESP")
 	}
 }
+
+func TestRunningRootOnlyForInspection(t *testing.T) {
+	m, err := RunningRoot()
+	if err != nil || m.Path != "/" || m.Filesystem == "" || m.ID <= 0 {
+		t.Fatalf("running root = %+v, err = %v", m, err)
+	}
+	if _, err := BootMounts("/"); err == nil {
+		t.Fatal("live root accepted as a boot installation target")
+	}
+}

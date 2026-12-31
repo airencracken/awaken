@@ -141,7 +141,7 @@ func fstab(mounts []plan.Mount, subvol string, ids map[string]string, lookup fun
 	return b.String(), nil
 }
 
-func fresh(root *os.Root, s Settings) error {
+func fresh(root *os.Root, s Settings, fs string) error {
 	absent := []string{
 		"etc/hostname", "etc/fstab.awaken-new", "etc/fstab.awaken-original", "home/" + s.User, "etc/machine-id", "root/.ssh",
 		"etc/runlevels/default/sshd", "etc/runlevels/default/dhcpcd", "etc/ssh/sshd_config.d/00-awaken.conf",
@@ -161,7 +161,10 @@ func fresh(root *os.Root, s Settings) error {
 	if s.NoCloud {
 		files = append(files, "etc/conf.d/sshd", "usr/bin/blkid")
 		if s.GrowRoot {
-			files = append(files, "usr/bin/sfdisk", "usr/bin/partx", "usr/bin/resize2fs")
+			files = append(files, "usr/bin/sfdisk", "usr/bin/partx")
+			if _, _, err := resizeCommand(root, fs); err != nil {
+				return err
+			}
 		}
 	}
 	if s.KeyFile != "" || s.NoCloud {
@@ -341,8 +344,8 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 	if err != nil {
 		return r, err
 	}
-	if s.GrowRoot && (r.Boot.Mounts[0].Filesystem != "ext4" || r.Boot.Encrypted || r.Boot.LV != "" || !strings.HasPrefix(r.Boot.Device, "UUID=") || !strings.HasPrefix(r.Fstab, r.Boot.Device+" / ")) {
-		return r, errors.New("root expansion requires a plain ext4 image with matching UUID")
+	if s.GrowRoot && (r.Boot.Encrypted || r.Boot.LV != "" || !strings.HasPrefix(r.Boot.Device, "UUID=") || !strings.HasPrefix(r.Fstab, r.Boot.Device+" / ")) {
+		return r, errors.New("root expansion requires a plain image with matching UUID")
 	}
 	base, err := openParent(r.Boot.Mounts[0], "", false)
 	if err != nil {
@@ -360,7 +363,7 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 		return r, err
 	}
 	defer root.Close()
-	if err = fresh(root, s); err != nil {
+	if err = fresh(root, s, r.Boot.Mounts[0].Filesystem); err != nil {
 		return r, err
 	}
 	if reviewed == nil {
@@ -376,7 +379,11 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 	var policy []byte
 	var extra []*os.File
 	if s.NoCloud {
-		policy, err = json.Marshal(cloudPolicy{User: s.User, RootUUID: strings.TrimPrefix(r.Boot.Device, "UUID="), Grow: s.GrowRoot, RootSSH: s.AllowRoot})
+		policy, err = json.Marshal(cloudPolicy{
+			User: s.User, RootUUID: strings.TrimPrefix(r.Boot.Device, "UUID="),
+			Filesystem: r.Boot.Mounts[0].Filesystem, Subvol: r.Boot.Subvol,
+			Grow: s.GrowRoot, RootSSH: s.AllowRoot,
+		})
 		if err != nil {
 			return r, err
 		}

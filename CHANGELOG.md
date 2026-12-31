@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+- Export standalone QCOW2 disks alongside raw images with `--qcow2`.
+  Boot-test ext4, XFS, and single-device Btrfs images, including subvolumes.
+  Check SSH access, instance isolation, and optional first-boot expansion
+  on local QEMU guests with `scripts/rehearse-cloud.py`.
+- Avoid rejecting a successful rehearsal when a timestamped kernel message
+  lands between a serial confirmation and its newline.
+
 - Build a NoCloud template with `--nocloud` and create separate CIDATA
-  disks with `awaken cloud seed`. Opt into first-boot ext4 growth with
+  disks with `awaken cloud seed`. Opt into first-boot growth with
   `--grow-root`. Use `--kvm` to accelerate trusted QEMU rehearsals.
 
 - Finish a mounted OpenRC stage3 with `awaken install`. Preview UUID

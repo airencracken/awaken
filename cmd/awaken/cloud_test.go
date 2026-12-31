@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/airencracken/awaken/internal/plan"
 	"github.com/airencracken/awaken/internal/stage"
 )
 
@@ -86,11 +87,16 @@ func TestCloudSeedCLI(t *testing.T) {
 
 func TestGuidedCloudReview(t *testing.T) {
 	r := stage.Guided{Settings: stage.Settings{NoCloud: true, GrowRoot: true, AllowRoot: true}}
+	r.Boot.Mounts = []plan.Mount{{Filesystem: "ext4"}}
 	report := describeGuided(r)
 	for _, term := range []string{"Root SSH enabled", "/dev/vdb", "/dev/vda3", "ext4"} {
 		if !strings.Contains(report, term) {
 			t.Fatal(report)
 		}
+	}
+	r.Boot.Mounts[0].Filesystem = "xfs"
+	if text := describeGuided(r); !strings.Contains(text, "xfs") || strings.Contains(text, "ext4") {
+		t.Fatal(text)
 	}
 	r.GrowRoot = false
 	r.AllowRoot = false

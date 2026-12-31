@@ -27,7 +27,8 @@ No partitioning or formatting. Use --console-passwords for interactive
 user and root passwords, or --authorized-key for key-only SSH with DHCP.
 --allow-root-key also authorizes that Ed25519 key for root.
 --nocloud installs a first-boot service for an Awaken CIDATA disk on vdb.
---grow-root opts into expanding the Awaken GPT image on vda at first boot.
+--grow-root expands the Awaken GPT root on vda at first boot. Install
+resize2fs for ext4, xfs_growfs for XFS, or btrfs for single-device Btrfs.
 `
 
 func guided(ctx context.Context, args []string, out, diag io.Writer) int {
@@ -108,7 +109,7 @@ func describeGuided(r stage.Guided) string {
 	if r.NoCloud {
 		fmt.Fprintln(&b, "First boot installs the hostname and SSH key from read-only CIDATA on /dev/vdb.")
 		if r.GrowRoot {
-			fmt.Fprintln(&b, "First boot will expand /dev/vda3 and its ext4 filesystem to fill the disk.")
+			fmt.Fprintf(&b, "First boot will expand /dev/vda3 and its %s filesystem to fill the disk.\n", r.Boot.Mounts[0].Filesystem)
 		}
 	} else if r.KeyID != "" {
 		fmt.Fprintln(&b, "Key-only SSH  "+r.KeyID)

@@ -145,3 +145,57 @@ func TestGrowthLayout(t *testing.T) {
 		t.Fatal("accepted truncated disk")
 	}
 }
+
+func TestResizeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		fs, name, args string
+	}{
+		{"ext4", "usr/bin/resize2fs", "/dev/vda3"},
+		{"xfs", "usr/sbin/xfs_growfs", "-d /"},
+		{"btrfs", "usr/local/libexec/awaken-growth/btrfs", "filesystem resize max /"},
+	} {
+		t.Run(tc.fs, func(t *testing.T) {
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if _, _, err = resizeCommand(root, tc.fs); err == nil {
+				t.Fatal("missing resize tool accepted")
+			}
+			if err = root.MkdirAll(filepath.Dir(tc.name), 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err = root.WriteFile(tc.name, []byte("fixture"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err = resizeCommand(root, tc.fs); err == nil {
+				t.Fatal("non-executable resize tool accepted")
+			}
+			if err = root.Chmod(tc.name, 0755); err != nil {
+				t.Fatal(err)
+			}
+			tool, args, err := resizeCommand(root, tc.fs)
+			if err != nil || tool != "/"+tc.name || strings.Join(args, " ") != tc.args {
+				t.Fatal(tool, args, err)
+			}
+			if _, _, err = resizeCommand(root, tc.name); err == nil {
+				t.Fatal("path accepted as filesystem")
+			}
+		})
+	}
+}
+
+func TestBtrfsGrowthRequiresSingleDevice(t *testing.T) {
+	for _, extra := range []string{"", "devices/vdb", "devinfo/2"} {
+		dir := t.TempDir()
+		for _, name := range []string{"devices/vda3", "devinfo/1", extra} {
+			if err := os.MkdirAll(filepath.Join(dir, name), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := checkBtrfs(dir); (err != nil) != (extra != "") {
+			t.Fatal(extra, err)
+		}
+	}
+}
