@@ -5,7 +5,9 @@
 - Check the actual LUKS and LVM layers before publishing boot files. Rehearse
   plain, encrypted, and linear LVM roots on ext4, XFS, or Btrfs in QEMU.
 - Boot a verified amd64 OpenRC stage3 in the disposable rehearsal guest.
-  Check the selected root, installed init, and default runlevel.
+  Verify the root, /boot, and EFI mounts by UUID after reboot, including
+  on encrypted LVM. Optionally install local binary packages through
+  Arise and check their files and world entries after boot.
 - Reuse trusted genkernel helper builds with `kernel stage --genkernel-cache DIR`.
   Staging still uses a temporary cache by default.
 

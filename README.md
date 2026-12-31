@@ -287,7 +287,8 @@ These tests use software emulation. No physical disk or host key is needed.
 To exercise a real OpenRC userspace, add a trusted amd64 OpenRC stage3 and
 the SHA-512 from its authenticated Gentoo DIGESTS file. Verify the signature
 before supplying the digest. Use Python 3.11 or newer, a BusyBox with tar,
-and a temporary directory with at least 8 GiB free.
+and a temporary directory with at least 10 GiB free. For encrypted roots,
+LVM, or Btrfs subvolumes, supply the same static tools as above.
 
 ```sh
 python3 scripts/rehearse-kernel.py --bundle ./test-boot --awaken ./bin/awaken \
@@ -298,17 +299,73 @@ python3 scripts/rehearse-kernel.py --bundle ./test-boot --awaken ./bin/awaken \
 The host verifies the compressed file and decompresses up to 2 GiB of tar
 data without extracting any archive entries. Inside the guest, `awaken plan`
 checks the empty mount, the tar digest, and archive contents. BusyBox
-extracts the stage, and the harness writes a root-only fstab and an OpenRC
-local startup check. The archive disk is absent on reboot. `OPENRC-PASS`
-requires the default runlevel, the installed init as PID 1, Gentoo package
-records, and a successful write and read on the expected root filesystem.
-The harness rejects OpenRC failure markers even when the local check runs.
-Stage3 guests use QEMU's CMOS clock with HPET disabled to avoid a virtual
-RTC interrupt timeout in OpenRC's hwclock service.
+extracts the stage. The installer writes UUID entries for the inner root
+filesystem, ext4 `/boot`, and FAT `/boot/efi` in the guest's `/etc/fstab`.
+A Btrfs root keeps its subvolume. The archive and seed disks are absent on
+reboot.
 
-This is a disposable boot test. It does not provision accounts, networking,
-or persistent boot mounts, and BusyBox tar does not preserve all extended
-attributes. Keep the rehearsal separate from any real installation.
+- `MOUNTS-PASS` checks all three UUIDs and requires nonempty kernel and
+  EFI loader files on their mounted filesystems.
+- `OPENRC-PASS` requires the default runlevel, the installed init as PID 1,
+  Gentoo package records, and a write and read on the expected root.
+  The harness rejects OpenRC service failures even if the local check runs.
+
+Stage3 guests use QEMU's CMOS clock with HPET disabled to avoid a virtual
+RTC interrupt timeout in OpenRC's hwclock service. This disposable test
+does not provision accounts or networking. BusyBox tar does not preserve
+all extended attributes. Keep the rehearsal separate from real installations.
+
+### Install initial packages offline
+
+To exercise an encrypted LVM bundle with Arise, add a trusted static Arise
+binary, a small Gentoo repository, and compatible local binary packages.
+Choose packages absent from the stage3. Repeat `--package` for each
+unversioned category/package name.
+
+```sh
+python3 scripts/rehearse-kernel.py --bundle ./test-boot --awaken ./bin/awaken \
+  --busybox ./busybox --firmware "$ovmf" --cryptsetup ./cryptsetup --lvm ./lvm \
+  --stage3 ./stage3.tar.xz --sha512 "$expected" --arise ./arise \
+  --repository ./fixture/gentoo --binpkgs ./fixture/binpkgs \
+  --package app-arch/lz4 --package dev-libs/snowball-stemmer
+```
+
+Keep Arise, the repository, and the binary cache within 256 MiB combined.
+Include any dependencies missing from the stage3.
+
+<details>
+<summary>Prepare the two example packages on a compatible Gentoo machine</summary>
+
+Use a fresh directory, a trusted Gentoo checkout with md5-cache, and a
+machine with both packages installed. Adjust the repository path if needed.
+Run this in a Bash script.
+
+```bash
+repo=/var/db/repos/gentoo
+fixture=$PWD/fixture
+mkdir -p "$fixture/gentoo" "$fixture/binpkgs" || exit 1
+(
+	cd "$repo" || exit 1
+	cp -a --parents profiles licenses eclass metadata/layout.conf \
+		app-arch/lz4 dev-libs/snowball-stemmer \
+		metadata/md5-cache/app-arch/lz4-[0-9]* \
+		metadata/md5-cache/dev-libs/snowball-stemmer-[0-9]* "$fixture/gentoo/"
+) || exit 1
+for cp in app-arch/lz4 dev-libs/snowball-stemmer; do
+	arise --binpkg-dir "$fixture/binpkgs" quickpkg --gpkg "$cp" || exit 1
+done
+```
+
+</details>
+
+Inside the disposable guest, Arise indexes the repository, saves a preview,
+and applies that plan with `--usepkgonly --binpkg-respect-use`. There is no
+network or source fallback. A separate disposable 2 GiB work disk keeps
+Arise's free-space check in force even on a small root. A rejected preview
+stops the rehearsal before boot installation. Look for `PROVISION-PASS`
+after installation and `ARISE-PASS` after reboot. The second check verifies
+each package's installed files and its entry in `/var/lib/portage/world`.
+Arise itself runs from `/awaken-lab` as a test tool.
 
 Run `python3 scripts/test_rehearse_kernel.py` for fast checks without QEMU.
 
@@ -326,11 +383,23 @@ LUKS2, linear LVM, and linear LVM inside LUKS2 on one root disk.
 
 All nine encrypted LVM cases also rejected a manifest that omitted the LV.
 
-Two additional Maize boots used Gentoo's
-`stage3-amd64-openrc-20260906T170102Z.tar.xz` on plain XFS and Btrfs
-`@/root`. Both reached OpenRC's default runlevel and passed the write check.
-The encrypted and LVM tests used the small init only. Verify your actual
-controller, firmware, and init before changing the default boot entry.
+These five full boots used Gentoo's
+`stage3-amd64-openrc-20260906T170102Z.tar.xz`. Each reached the OpenRC
+default runlevel, verified all three mounts, and passed the write check.
+The package runs installed and verified both example GPKGs.
+
+| Initramfs | Filesystem | Root layout | Offline packages |
+| --- | --- | --- | --- |
+| Maize | Btrfs `@/root` | LVM inside LUKS2 | No |
+| dracut | XFS | Plain | No |
+| Maize | XFS | Plain | Yes |
+| genkernel | ext4 | Linear LVM | Yes |
+| Maize | XFS | LVM inside LUKS2 | Yes |
+
+Changing only the EFI filesystem ID on a copy of the encrypted Btrfs guest
+still let GRUB boot. The rehearsal caught the missing `/boot/efi` mount.
+Verify your actual controller, firmware, and init before changing the
+default boot entry.
 
 ### Remember occasional hardware
 
