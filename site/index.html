@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="description" content="Plan a Gentoo installation or restore. Check the mounted destination before you write a single file.">
+	<title>Awaken — Bring Gentoo to life</title>
+	<link rel="icon" href="mark.svg">
+	<link rel="stylesheet" href="site.css">
+	<script src="theme.js" defer></script>
+</head>
+<body>
+<a href="#main" class="skip">Skip to content</a>
+<header><div class="wrap top">
+	<a class="brand" href="./"><img src="mark.svg" width="40" height="38" alt="">Awaken</a>
+	<nav aria-label="Main"><a href="#review">Plan preview</a><a href="#start">Get started</a><a href="#family">Tools</a></nav>
+	<a class="git" href="https://github.com/airencracken/awaken">GitHub ↗</a>
+	<button id="theme" aria-label="Dark mode" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></svg></button>
+</div></header>
+<main id="main">
+	<section class="wrap hero">
+		<div>
+			<span class="badge">Developer preview</span>
+			<h1>Bring Gentoo<br><em>to life.</em></h1>
+			<p>Planning a fresh install or bringing back an old system? Check where your files would land, spot nested mounts, and catch a missing disk before you write.</p>
+			<div class="actions"><a class="primary" href="#review">Try a plan <span aria-hidden="true">→</span></a><a href="#start">Build from source</a></div>
+		</div>
+		<img src="dawn.svg" width="620" height="430" alt="">
+	</section>
+	<section class="panel" id="review">
+		<div class="wrap split">
+			<div>
+				<h2>Is that really the target?</h2>
+				<p>A mount can fail and leave an ordinary, empty directory behind. Extracting a backup there would fill the filesystem beneath it.</p>
+				<p>Choose a sample layout to see what Awaken checks. These examples run in your browser and have no access to your disks.</p>
+			</div>
+			<fieldset>
+				<legend>Example destination</legend>
+				<input type="radio" name="case" id="missing" checked><label for="missing">Missing disk</label>
+				<input type="radio" name="case" id="home"><label for="home">Nested home</label>
+				<input type="radio" name="case" id="empty"><label for="empty">Empty root</label>
+				<div class="terminal">
+					<code><span>$</span> awaken plan --target /mnt/gentoo</code>
+					<div class="missing"><b>Blocked</b><p>This directory is not a mount point. Check the destination disk before mounting the intended root here.</p></div>
+					<div class="home"><b>Blocked</b><code>Nested mount "/mnt/gentoo/home" (xfs)</code><p>Review the nested mounts before restoring. An archive could write into a separate filesystem.</p></div>
+					<div class="empty"><b>Review required</b><code>btrfs · /@root · read-write</code><p>Confirm the device and choose a trusted installation archive or backup.</p></div>
+					<small>Read-only plan  /  No changes made</small>
+				</div>
+			</fieldset>
+		</div>
+	</section>
+	<section id="start" class="wrap split">
+		<div><h2>Start with a mount.</h2><p>Build on Linux with Go 1.26 or newer and Make. Choose an already mounted destination. Run the check as a user who can read that directory.</p><p>Awaken is in early development. It cannot partition, format, extract files, or change a boot entry.</p></div>
+		<div><pre><code>git clone https://github.com/airencracken/awaken.git
+cd awaken
+make build tui
+bin/awaken plan --target /mnt/gentoo
+bin/awaken-tui plan --target /mnt/gentoo --tui</code></pre>
+		<p>Add <code>--json</code> to the plain command to read the same findings in a script. <a href="https://github.com/airencracken/awaken#readme">Read the guide ↗</a></p></div>
+	</section>
+	<section id="family" class="panel">
+		<div class="wrap"><h2>More Gentoo tools</h2><div class="tools">
+			<div><h3><a href="https://airencracken.github.io/arise/">Arise ↗</a></h3><p>Plan package changes or diagnose a broken installation from a working host.</p></div>
+			<div><h3><a href="https://github.com/airencracken/maize">Maize ↗</a></h3><p>Compare kernel configs and check which drivers a new kernel needs.</p></div>
+			<div><h3><a href="https://github.com/airencracken/gentooling">gentooling ↗</a></h3><p>Build Go tools that understand Gentoo packages, profiles, and installed systems.</p></div>
+		</div></div>
+	</section>
+</main>
+<footer class="wrap"><strong>Awaken</strong><a href="https://github.com/airencracken/awaken/blob/master/LICENSE">GPL-3.0-only</a><a href="https://github.com/airencracken/awaken/issues">Report a bug ↗</a></footer>
+</body>
+</html>

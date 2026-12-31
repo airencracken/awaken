@@ -1,0 +1,16 @@
+//go:build !tui
+
+// SPDX-License-Identifier: GPL-3.0-only
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+
+	"github.com/airencracken/awaken/internal/plan"
+)
+
+func interactive(context.Context, plan.Report, io.Writer) error {
+	return errors.New("build with make tui for interactive review")
+}

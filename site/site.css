@@ -1,0 +1,102 @@
+@font-face {
+	font-family: Inter;
+	font-weight: 100 900;
+	src: url(inter.woff2) format("woff2");
+	font-display: swap;
+}
+:root {
+	--paper: #fbfaf6;
+	--panel: #fff;
+	--ink: #19272d;
+	--text: #475860;
+	--accent: #c64b12;
+	--line: #dedfd9;
+	--tint: #ffeddd;
+	--mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+:root.dark {
+	color-scheme: dark;
+	--paper: #101e25;
+	--panel: #182b34;
+	--ink: #fbf7f2;
+	--text: #c9d4d6;
+	--accent: #ff9b5b;
+	--line: #394c58;
+	--tint: #422e24;
+}
+* {box-sizing: border-box}
+[hidden] {display: none}
+body {margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 Inter, sans-serif}
+.wrap {width: min(1180px, 88%); margin: auto}
+a {color: var(--accent); text-decoration: none; font-weight: 580}
+a:hover {text-decoration: underline; text-underline-offset: .24em}
+:focus-visible, input:focus-visible + label {outline: 3px solid var(--accent); outline-offset: 4px}
+.skip {position: absolute; left: -9999px; background: var(--panel)}
+.skip:focus {left: 1em}
+header {border-bottom: 1px solid var(--line)}
+.top, nav, .brand, .actions, footer {display: flex; align-items: center}
+.top {min-height: 82px; gap: clamp(18px, 3vw, 54px); font-size: .94rem}
+.top a {color: var(--ink)}
+nav {gap: clamp(16px, 2.2vw, 40px)}
+.brand {font-size: 29px; font-weight: 780; gap: 9px; letter-spacing: -.06em}
+.brand:hover {text-decoration: none}
+.git {margin-left: auto}
+#theme {border: 0; border-left: 1px solid var(--line); padding: 2px 0 2px 18px; background: none; color: inherit; cursor: pointer}
+#theme svg {display: block; width: 20px; fill: none; stroke: currentColor; stroke-width: 1.7}
+.dark #theme svg {fill: currentColor}
+.hero, .split, .tools {display: grid; align-items: center}
+.hero {grid-template-columns: 49% 51%; padding-block: clamp(52px, 6vw, 85px)}
+.hero img {width: 100%; height: auto}
+.badge {font: 600 13px/1.5 var(--mono); background: var(--tint); color: var(--accent); padding: 5px 9px; border-radius: 5px}
+h1, h2, h3 {margin: 0; text-wrap: balance; line-height: 1.14; letter-spacing: -.046em}
+h1 {margin: 24px 0; font-size: clamp(48px, 5.9vw, 82px); letter-spacing: -.07em; line-height: 1.03; font-weight: 720}
+em {font-style: normal; color: var(--accent)}
+h2 {font-size: clamp(28px, 2.8vw, 38px)}
+p {color: var(--text)}
+.hero p {font-size: clamp(17px, 1.4vw, 19px); max-width: 465px; margin: 0 6% 30px 0}
+.actions {gap: 14px; flex-wrap: wrap}
+.actions a {color: var(--ink); padding: 12px 20px; border-radius: 8px; border: 1px solid var(--line); font-size: .94rem}
+.actions .primary {background: #bc4610; color: white; border-color: transparent}
+.primary span {margin-left: 12px}
+.panel {background: var(--panel); border-block: 1px solid var(--line)}
+.panel, #start {padding-block: clamp(50px, 6vw, 84px)}
+.split {grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 8%}
+fieldset {display: grid; grid-template-columns: repeat(3,1fr); min-width: 0; padding: 0; margin: 0; gap: 8px; border: none}
+input, legend {position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden}
+label {border-radius: 6px; padding: 9px 0; text-align: center; border: 1px solid var(--line); font-weight: 590; font-size: .87rem; cursor: pointer}
+label:hover, input:checked + label {background: var(--tint); color: var(--accent)}
+input:checked + label {border-color: var(--accent)}
+code, pre, small {font: .87rem/1.65 var(--mono); overflow-wrap: anywhere}
+pre, .terminal {background: #13272f; color: #fff8ea; padding: 22px 26px; border-radius: 11px; white-space: pre-wrap}
+.terminal {min-width: 0; grid-column: 1/-1; margin-top: 6px; white-space: normal}
+.terminal > div {display: none; min-height: 145px; margin-top: 12px}
+#missing:checked ~ .terminal .missing, #home:checked ~ .terminal .home, #empty:checked ~ .terminal .empty {display: block}
+.terminal b, .terminal span {color: #ffad72}
+.terminal .empty b {color: #91debe}
+.terminal code {display: block; color: #dfebe9}
+.terminal p {font-size: .93rem; margin-block: 9px; color: #f4f8f6}
+small {display: block; font-size: .75rem; color: #bfd3d7; border-top: 1px solid #39515a; padding-top: 13px}
+.tools {grid-template-columns: repeat(3, 1fr); align-items: start; gap: 7%; margin-top: 36px}
+.tools p {margin-bottom: 0}
+footer {padding-block: 32px; flex-wrap: wrap; gap: 12px 26px; font-size: .9rem}
+footer strong {margin-right: auto}
+@media(max-width: 820px) {
+	.hero, .split, .tools {grid-template-columns: 1fr; gap: 28px}
+	.wrap {max-width: 610px}
+	.hero p {max-width: none; margin-right: 0}
+	.hero img {max-width: 490px; justify-self: center}
+	.top {flex-wrap: wrap; padding-block: 15px; row-gap: 12px}
+	nav {width: 100%; order: 4; justify-content: space-between}
+	h1 {font-size: clamp(46px, 11vw, 68px)}
+}
+@media(max-width: 490px) {
+	.brand {font-size: 24px}
+	.top, nav {font-size: .84rem; gap: 12px}
+	#theme {padding-left: 12px}
+	fieldset {gap: 4px}
+	label {font-size: .73rem}
+	pre, .terminal {padding: 16px}
+	code, pre {font-size: .78rem}
+	.actions {gap: 8px}
+	.actions a {font-size: .82rem; padding: 10px}
+}
