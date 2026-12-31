@@ -2,6 +2,8 @@
 package plan
 
 import (
+	"bytes"
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +15,7 @@ func TestFirstBootLayers(t *testing.T) {
 	for _, storage := range Storage {
 		for _, fs := range Filesystems {
 			for _, loader := range Loaders {
-				c := Choices{storage, fs, loader, "console"}
+				c := Choices{Storage: storage, FS: fs, Loader: loader, Session: "console"}
 				p, err := FirstBootPlan(c, KernelConfig{})
 				if err != nil || p.Blocked || !p.ReadOnly || p.Layers[len(p.Layers)-1] != fs+" /" {
 					t.Fatal(c, p, err)
@@ -80,7 +82,7 @@ CONFIG_BLK_DEV_DM=y
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := Choices{"lvm", "xfs", "grub-bios", "console"}
+	c := Choices{Storage: "lvm", FS: "xfs", Loader: "grub-bios", Session: "console"}
 	p, err := FirstBootPlan(c, k)
 	if err != nil || p.Blocked {
 		t.Fatal(p, err)
@@ -107,6 +109,81 @@ func TestBadConfig(t *testing.T) {
 	for _, path := range []string{t.TempDir(), configFile(t, ""), configFile(t, "CONFIG_EFI=y\n# CONFIG_EFI is not set\n"), configFile(t, "CONFIG_EFI=y\n"+strings.Repeat(" ", 8<<20))} {
 		if _, err := ReadKernelConfig(path); err == nil {
 			t.Fatal("accepted", path)
+		}
+	}
+}
+
+func TestKernelStrategies(t *testing.T) {
+	k, err := ReadKernelConfig(configFile(t, `CONFIG_X86_64=y
+CONFIG_BLK_DEV_INITRD=y
+CONFIG_EFI_PARTITION=y
+CONFIG_DEVTMPFS=y
+CONFIG_EXT4_FS=m
+CONFIG_VFAT_FS=m
+CONFIG_EFI=y
+CONFIG_BLK_DEV_DM=y
+CONFIG_CRYPTO_AES=y
+CONFIG_CRYPTO_XTS=m
+# CONFIG_XFS_FS is not set
+# CONFIG_DM_CRYPT is not set
+# CONFIG_USER_NS is not set
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, storage := range Storage {
+		for _, fs := range Filesystems {
+			for _, loader := range Loaders {
+				c := Choices{Storage: storage, FS: fs, Loader: loader, Session: "console", Tree: "/mnt/kernel tree", WatchLog: "d log", ReferenceModules: "other modules", Fragment: "new file"}
+				b, err := FirstBootPlan(c, k)
+				if err != nil || b.Choices.Kernel != "binary" || b.Tools.Trim != nil || b.Tools.Edit != nil || !slices.Contains(b.Kernel, "sys-kernel/gentoo-kernel-bin[initramfs]") {
+					t.Fatal(b, err)
+				}
+				c.Kernel = "custom"
+				p, err := FirstBootPlan(c, k)
+				if err != nil || !slices.Equal(b.Preview, p.Preview) || !slices.Equal(b.Checks, p.Checks) || !slices.Equal(b.Layers, p.Layers) || b.Blocked != p.Blocked || !slices.Equal(p.Kernel, preview("sys-kernel/gentoo-sources")) || strings.Contains(strings.Join(p.Use, " "), "gentoo-kernel-bin") {
+					t.Fatal(p, err)
+				}
+				if !slices.Equal(p.Tools.Watch, []string{"awaken", "kernel", "watch", "--kernel-tree", c.Tree, "--reference-modules", c.ReferenceModules}) ||
+					!slices.Equal(p.Tools.Trim, []string{"awaken", "kernel", "--kernel-tree", c.Tree, "--config", k.path, "--unobserved", "--watch-log", c.WatchLog}) {
+					t.Fatal(p.Tools)
+				}
+				edit := []string{"awaken", "kernel", "--kernel-tree", c.Tree, "--config", k.path, "--live", "--output", c.Fragment}
+				if strings.Contains(storage, "luks") {
+					edit = append(edit, "--set", "CONFIG_DM_CRYPT=y")
+				}
+				if fs == "xfs" {
+					edit = append(edit, "--set", "CONFIG_XFS_FS=y")
+				}
+				if !slices.Equal(p.Tools.Edit, edit) {
+					t.Fatal(c, p.Tools.Edit, edit)
+				}
+			}
+		}
+	}
+}
+
+func TestCompressedSeed(t *testing.T) {
+	compress := func(input string) string {
+		t.Helper()
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		if _, err := w.Write([]byte(input)); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	data := compress("CONFIG_X86_64=y\n# CONFIG_XFS_FS is not set\n")
+	k, err := ReadKernelConfig(configFile(t, data))
+	if err != nil || k.values["CONFIG_XFS_FS"] != "n" || k.values["CONFIG_X86_64"] != "y" {
+		t.Fatal(k, err)
+	}
+	for _, bad := range []string{data[:len(data)-1], data + data, compress("CONFIG_X86_64=y\n" + strings.Repeat("# ignored\n", 900000))} {
+		if _, err := ReadKernelConfig(configFile(t, bad)); err == nil {
+			t.Fatal("accepted truncated, duplicate, or oversized config")
 		}
 	}
 }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Choose a binary or custom kernel for first boot. Review suggested fixes
+  for disabled boot requirements and optionally save a Kconfig fragment.
+- Open Maize from the Kernel tab or use `awaken kernel watch` to identify
+  missing drivers. Protect occasional hardware with a saved watch log.
+
 - Search and preview kernel choices through `awaken kernel` with Maize.
 - Plan an amd64 OpenRC installation with `awaken first-boot`. Review
   storage, bootloader, and initial package choices in the CLI, JSON, or

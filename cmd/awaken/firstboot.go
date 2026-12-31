@@ -8,7 +8,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/airencracken/awaken/internal/plan"
 )
@@ -18,10 +20,17 @@ const bootUsage = `awaken first-boot [--json | --tui]
   --fs xfs | ext4 | btrfs
   --loader grub-efi | grub-bios | extlinux
   --session console | x-elogind | x-no-elogind
-  --kernel-config FILE   check a plain amd64 kernel .config
+  --kernel binary | custom
+  --kernel-config FILE   check a plain or gzip amd64 config, including /proc/config.gz
+  --kernel-tree DIR      source tree for Maize review (default /usr/src/linux)
+  --reference-modules DIR  consult another kernel for missing driver aliases
+  --watch-log FILE       protect saved devices during custom driver review
+  --fragment FILE        new output path for the custom editor (press w to save)
 
 The first option on each line is the default. Read-only OpenRC planning
-before partitioning. No device inspection, installation, or boot edits.
+before partitioning. Optional Maize tools inspect this machine on request.
+Live previews run trusted kernel build tools after confirmation in the TUI.
+Only an explicit editor save writes a new fragment. No installation or boot edits.
 Exit 1 for a kernel blocker or inspection error, 2 for usage.
 `
 
@@ -39,7 +48,12 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fs.StringVar(&c.FS, "fs", plan.Filesystems[0], "root filesystem")
 	fs.StringVar(&c.Loader, "loader", plan.Loaders[0], "bootloader")
 	fs.StringVar(&c.Session, "session", plan.Sessions[0], "session after first login")
-	name := fs.String("kernel-config", "", "plain kernel config")
+	fs.StringVar(&c.Kernel, "kernel", plan.Kernels[0], "kernel strategy")
+	fs.StringVar(&c.Tree, "kernel-tree", "", "kernel sources")
+	fs.StringVar(&c.ReferenceModules, "reference-modules", "", "broader kernel module directory")
+	fs.StringVar(&c.WatchLog, "watch-log", "", "full watch stream for driver review")
+	fs.StringVar(&c.Fragment, "fragment", "", "new custom kernel fragment")
+	name := fs.String("kernel-config", "", "kernel config")
 	js := fs.Bool("json", false, "emit JSON")
 	ui := fs.Bool("tui", false, "interactive review")
 	if err := fs.Parse(args); err != nil {
@@ -50,6 +64,10 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 	}
 	if fs.NArg() != 0 || *js && *ui {
 		fs.Usage()
+		return 2
+	}
+	if strings.IndexFunc(*name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		fmt.Fprintln(stderr, "Use a printable kernel configuration path.")
 		return 2
 	}
 	if err := c.Validate(); err != nil {
@@ -89,14 +107,15 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 	return 0
 }
 
-// All arguments are constants from the planner. Quote USE atoms so the
-// shell cannot expand bracket expressions against local filenames.
+// Quote paths and USE atoms for display only. Launch Maize with argv directly.
+var shellWord = regexp.MustCompile(`^[a-zA-Z0-9_./=:+,-]+$`)
+
 func command(args []string) string {
 	words := make([]string, len(args))
 	for i, a := range args {
 		words[i] = a
-		if strings.Contains(a, "[") {
-			words[i] = "'" + a + "'"
+		if !shellWord.MatchString(a) {
+			words[i] = "'" + strings.ReplaceAll(a, "'", `'"'"'`) + "'"
 		}
 	}
 	return strings.Join(words, " ")
@@ -124,7 +143,11 @@ func renderBoot(p plan.FirstBoot, page int) string {
 		fmt.Fprintln(&b, "  Confirm firmware mode, Secure Boot policy, disk identity, and backups.")
 	}
 	if page == 0 || page == 2 {
-		fmt.Fprintln(&b, "\nFirst boot  |  Binary kernel and console")
+		if p.Choices.Kernel == "custom" {
+			fmt.Fprintln(&b, "\nFirst boot  |  Custom kernel and console")
+		} else {
+			fmt.Fprintln(&b, "\nFirst boot  |  Binary kernel and console")
+		}
 		fmt.Fprintln(&b, "  Review these package.use entries in the target system.")
 		lines(p.Use)
 		fmt.Fprintln(&b, "\n  Preview inside the target after indexing. Local binaries first, source fallback.")
@@ -132,13 +155,40 @@ func renderBoot(p plan.FirstBoot, page int) string {
 		fmt.Fprintln(&b, "  "+command(p.Preview))
 		fmt.Fprintln(&b, "  2. Review device firmware and license requirements separately.")
 		fmt.Fprintln(&b, "  "+command(p.Firmware))
-		fmt.Fprintln(&b, "  3. Preview the kernel after storage tools and firmware are in place.")
+		if p.Choices.Kernel == "custom" {
+			fmt.Fprintln(&b, "  3. Preview kernel sources. You still need to configure, build, and install a kernel.")
+		} else {
+			fmt.Fprintln(&b, "  3. Preview the kernel after storage tools and firmware are in place.")
+		}
 		fmt.Fprintln(&b, "  "+command(p.Kernel))
 	}
 	if page == 0 || page == 3 {
-		fmt.Fprintln(&b, "\nKernel and initramfs")
+		fmt.Fprintf(&b, "\nKernel and initramfs  |  %s\n", p.Choices.Kernel)
+		fmt.Fprintln(&b, "  Watch this machine for devices and missing drivers.")
+		fmt.Fprintln(&b, "  "+command(p.Tools.Watch))
+		if p.Choices.Kernel == "custom" {
+			fmt.Fprintln(&b, "  Compare a working config with device and package requirements.")
+			fmt.Fprintln(&b, "  "+command(p.Tools.Review))
+			fmt.Fprintln(&b, "  Preview edits with trusted sources. Check rejected settings and indirect changes.")
+			fmt.Fprintln(&b, "  "+command(p.Tools.Edit)+" --tui")
+			if p.Choices.Fragment == "" {
+				fmt.Fprintln(&b, "  To save changes, add --output FILE to the editor command. Press w to write a new fragment.")
+			} else {
+				fmt.Fprintln(&b, "  Press w in the editor to save staged changes as a new fragment.")
+			}
+			fmt.Fprintln(&b, "  After booting the target, review drivers with no observed use.")
+			fmt.Fprintln(&b, "  "+command(p.Tools.Trim))
+			fmt.Fprintln(&b, "  Host hardware and packages describe the running system. Recheck on the destination.")
+		} else {
+			fmt.Fprintln(&b, "  Start with Gentoo's prebuilt kernel. Keep this boot entry while testing custom kernels.")
+			fmt.Fprintln(&b, "  With sources installed, inspect support on this machine.")
+			fmt.Fprintln(&b, "  "+command(p.Tools.Review))
+		}
 		if p.Config == "" {
 			fmt.Fprintln(&b, "  Use --kernel-config FILE to check the proposed kernel before switching.")
+			if p.Choices.Kernel == "custom" {
+				fmt.Fprintln(&b, "  No boot fixes staged. To start from this machine, pass --kernel-config /proc/config.gz if available.")
+			}
 		} else {
 			fmt.Fprintf(&b, "  Checked %q\n", p.Config)
 			for _, check := range p.Checks {

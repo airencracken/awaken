@@ -15,8 +15,9 @@ for nested filesystems before you proceed.
 
 ## Plan a first boot
 
-Start before partitioning. Choose a small amd64 OpenRC system that can
-boot to a console. Keep a custom kernel and X in a separate plan until
+Start before partitioning. Choose an amd64 OpenRC system that can boot to
+a console. The default uses Gentoo's prebuilt kernel. Choose
+`--kernel custom` to plan a source build for the first boot. Add X after
 you have a working login.
 
 ```sh
@@ -31,8 +32,8 @@ The defaults assume GPT, UEFI GRUB, a separate unencrypted ext4
 LVM volume inside LUKS2. Confirm the disk, firmware mode, and Secure
 Boot policy separately. Awaken makes no device selection.
 
-Press **s** for storage, **f** for filesystem, **b** for bootloader, and
-**x** for the later session. Tab through the views and scroll with j/k.
+Press **s** for storage, **f** for filesystem, **b** for bootloader,
+**c** to switch kernels, and **x** for the later session. Tab through the views and scroll with j/k.
 Press q to print the selected plan for copying. Use `first-boot --help`
 for the same choices on the command line.
 
@@ -40,14 +41,14 @@ for the same choices on the command line.
    Run the printed Arise previews inside the indexed target. They allow
    local binary packages with matching USE and source fallback.
 2. Plan storage tools first. Review firmware and licenses separately.
-   Mount the boot filesystems before installing the binary kernel.
+   Mount the boot filesystems before installing the kernel.
    This baseline uses installkernel with dracut. Inspect the generated
    initramfs and boot entry before testing from a console.
 3. After login, preview X separately. The no-elogind choice scopes its
    flags to Xorg. Check other consumers, input permissions, and graphics
    access before relying on the session.
 
-With `--kernel-config`, supply a plain kernel config. Check early modules
+With `--kernel-config`, supply a plain or gzip kernel config. Check early modules
 in the initramfs and later modules in the installed system. Disabled user
 namespaces prompt a workload review. Exit 1 signals a missing required
 setting or inspection error. Exit 0 does not certify a boot. The planner
@@ -56,6 +57,67 @@ cannot check the storage controller, actual image contents, or firmware.
 JSON uses `awaken.first-boot/v1`. Preview arguments are arrays in
 `preview_argv`, `firmware_preview_argv`, `kernel_preview_argv`, and
 optionally `later_preview_argv`. Awaken never runs those commands.
+
+## Choose a kernel
+
+Use `awaken first-boot --kernel binary` to preview
+`sys-kernel/gentoo-kernel-bin` with an initramfs. Keep its working boot
+entry if you decide to build a smaller kernel later. Use
+`--kernel custom` to preview `sys-kernel/gentoo-sources` instead. Installing
+sources alone leaves the system without a bootable kernel.
+
+For a custom build, start with the **full** config from a known-good
+kernel, including a distribution kernel if you have one. Check it against
+the storage and bootloader you plan to use. To explicitly start from
+the running kernel, pass `--kernel-config /proc/config.gz` if available.
+On installer media this selects the installer's configuration.
+
+```sh
+awaken first-boot --kernel custom --kernel-config ./working.config --json
+awaken first-boot --kernel custom --kernel-config ./working.config \
+  --kernel-tree /usr/src/linux --fragment ./laptop.fragment --tui
+```
+
+In the Kernel tab, **w** opens the device monitor, **e** opens hardware
+and package evidence, **i** reviews unobserved modules in custom mode,
+and **v** offers a live Kconfig preview. Confirm only if you trust the
+tree. Press **q** in Maize to return to your plan. These views require a
+TUI-enabled Maize on PATH with support for the selected command.
+
+The editor proposes built-in support for required boot options explicitly
+disabled in the supplied config. It leaves unknown settings, modular
+drivers, and user namespace policy for review. Without a config, the planner
+leaves checks open and Maize discovers a local baseline. Press **p** in
+the editor to see pending edits, **v** to inspect effects, and **w** to
+save a new fragment when you supplied `--fragment`. No existing file is
+replaced. Merge the fragment into your working config, resolve dependencies,
+and rerun `first-boot --kernel-config` against the resulting full config.
+Build and install the kernel, modules, and initramfs separately.
+
+JSON includes `choices.kernel` and `kernel_tools` with argument arrays for
+watch and review. Custom plans add `unobserved_argv` and `edit_argv`.
+The planner prints these commands without executing them. Running
+`edit_argv` separately executes kernel build tools and writes a fragment
+if an output was requested. Append `--tui` to review before saving.
+
+### Remember occasional hardware
+
+```sh
+awaken kernel watch --once --unbound
+awaken kernel watch --json > devices.jsonl
+awaken kernel --kernel-tree /usr/src/linux --unobserved --watch-log devices.jsonl --json
+```
+
+Connect peripherals during the second command, then press Ctrl+C. Keep the
+full stream, including working devices. It contains device labels, IDs,
+and timestamps. Provide `--watch-log devices.jsonl` to the first-boot TUI
+to protect them during driver review. Use `--reference-modules DIR` with
+watch or first-boot to consult a broader kernel's installed aliases.
+
+Watch samples PCI functions and USB interfaces once per second. Short
+connections can be missed. Unbound devices can be normal. Review trimming
+candidates on the intended system after booting it. On installation media,
+the running kernel, root, and installed packages describe the installer.
 
 ## Review kernel options
 

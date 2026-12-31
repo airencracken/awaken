@@ -20,8 +20,9 @@ const version = "0.0.1"
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
-  awaken first-boot [--help | --json | --tui]
-  awaken kernel --kernel-tree DIR [--live] [--json | --tui]
+  awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
+  awaken kernel watch [--once] [--json | --tui]
+  awaken kernel --kernel-tree DIR [--unobserved] [--live] [--json | --tui]
   awaken plan --target /mnt/gentoo [--json | --tui]
   awaken plan --target /mnt/gentoo --stage3 FILE --sha512 HEX
   awaken plan --target /mnt/gentoo --stage4 FILE --sha512 HEX

@@ -52,3 +52,39 @@ func TestBootChoices(t *testing.T) {
 	key('s')
 	s.View()
 }
+
+func TestKernelChoiceAndHandoff(t *testing.T) {
+	p, err := plan.FirstBootPlan(plan.Choices{Storage: "luks", FS: "xfs", Loader: "grub-efi", Session: "console", Tree: "/trusted tree"}, plan.KernelConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := screen{width: 100, height: 35, ctx: t.Context(), boot: &bootReview{FirstBoot: p}}
+	key := func(k rune) tea.Cmd { _, cmd := s.Update(tea.KeyPressMsg{Code: k}); return cmd }
+	t.Setenv("PATH", t.TempDir())
+	if key('v') != nil || s.confirm {
+		t.Fatal("live tools from binary mode")
+	}
+	key('c')
+	if s.page != 3 || s.boot.Choices.Kernel != "custom" || !strings.Contains(s.View().Content, "w watch") {
+		t.Fatal(s.View().Content)
+	}
+	for _, k := range "wei" {
+		if key(k) != nil || !strings.Contains(s.View().Content, "maize on PATH") {
+			t.Fatal(s.View().Content)
+		}
+	}
+	if key('v') != nil || !s.confirm || !strings.Contains(s.View().Content, "trusted tree") {
+		t.Fatal(s.View().Content)
+	}
+	if key('n') != nil || s.confirm {
+		t.Fatal("cancel")
+	}
+	key('v')
+	if key('y') != nil || s.confirm || !strings.Contains(s.View().Content, "maize on PATH") {
+		t.Fatal("missing maize")
+	}
+	key('c')
+	if s.boot.Choices.Kernel != "binary" || s.boot.Tools.Edit != nil || s.boot.Choices.Storage != "luks" || s.boot.Choices.FS != "xfs" {
+		t.Fatal(s.boot.Choices)
+	}
+}

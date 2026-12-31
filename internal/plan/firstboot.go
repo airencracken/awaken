@@ -3,22 +3,30 @@ package plan
 
 import (
 	"bufio"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
 	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 type Choices struct {
-	Storage string `json:"storage"`
-	FS      string `json:"filesystem"`
-	Loader  string `json:"loader"`
-	Session string `json:"session"`
+	Fragment         string `json:"fragment,omitempty"`
+	Kernel           string `json:"kernel"`
+	Tree             string `json:"kernel_tree,omitempty"`
+	WatchLog         string `json:"watch_log,omitempty"`
+	ReferenceModules string `json:"reference_modules,omitempty"`
+	Storage          string `json:"storage"`
+	FS               string `json:"filesystem"`
+	Loader           string `json:"loader"`
+	Session          string `json:"session"`
 }
 
 var (
+	Kernels     = []string{"binary", "custom"}
 	Storage     = []string{"luks-lvm", "luks", "lvm", "plain"}
 	Filesystems = []string{"xfs", "ext4", "btrfs"}
 	Loaders     = []string{"grub-efi", "grub-bios", "extlinux"}
@@ -26,11 +34,16 @@ var (
 )
 
 func (c Choices) Validate() error {
+	for _, path := range []string{c.Tree, c.WatchLog, c.ReferenceModules, c.Fragment} {
+		if strings.IndexFunc(path, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			return fmt.Errorf("kernel paths must use printable characters")
+		}
+	}
 	for _, option := range []struct {
 		name, value string
 		allowed     []string
 	}{
-		{"storage", c.Storage, Storage}, {"fs", c.FS, Filesystems},
+		{"kernel", c.Kernel, Kernels}, {"storage", c.Storage, Storage}, {"fs", c.FS, Filesystems},
 		{"loader", c.Loader, Loaders}, {"session", c.Session, Sessions},
 	} {
 		if !slices.Contains(option.allowed, option.value) {
@@ -41,6 +54,7 @@ func (c Choices) Validate() error {
 }
 
 type FirstBoot struct {
+	Tools        KernelTools   `json:"kernel_tools"`
 	Schema       string        `json:"schema"`
 	ReadOnly     bool          `json:"read_only"`
 	Baseline     string        `json:"baseline"`
@@ -72,8 +86,8 @@ type KernelConfig struct {
 	values map[string]string
 }
 
-// Read only plain, explicitly selected configs. Never source shell input or
-// use the live installer kernel as a proxy for the destination.
+// ReadKernelConfig checks only explicitly selected inputs. Never infer the
+// destination configuration from the live installer's running kernel.
 func ReadKernelConfig(name string) (KernelConfig, error) {
 	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -88,7 +102,18 @@ func ReadKernelConfig(name string) (KernelConfig, error) {
 		return KernelConfig{}, fmt.Errorf("expected a regular kernel config")
 	}
 	const limit = 8 << 20
-	reader := &io.LimitedReader{R: f, N: limit + 1}
+	raw := &io.LimitedReader{R: f, N: limit + 1}
+	buf := bufio.NewReader(raw)
+	var source io.Reader = buf
+	if header, _ := buf.Peek(2); len(header) == 2 && header[0] == 0x1f && header[1] == 0x8b {
+		gz, err := gzip.NewReader(buf)
+		if err != nil {
+			return KernelConfig{}, err
+		}
+		defer gz.Close()
+		source = gz
+	}
+	reader := &io.LimitedReader{R: source, N: limit + 1}
 	scan := bufio.NewScanner(reader)
 	scan.Buffer(nil, limit+1)
 	k := KernelConfig{path: name, values: map[string]string{}}
@@ -109,8 +134,8 @@ func ReadKernelConfig(name string) (KernelConfig, error) {
 	if err := scan.Err(); err != nil {
 		return KernelConfig{}, err
 	}
-	if reader.N == 0 || len(k.values) == 0 {
-		return KernelConfig{}, fmt.Errorf("provide an uncompressed kernel config of at most 8 MiB")
+	if raw.N == 0 || reader.N == 0 || len(k.values) == 0 {
+		return KernelConfig{}, fmt.Errorf("provide a kernel config of at most 8 MiB before and after decompression")
 	}
 	return k, nil
 }
@@ -122,6 +147,10 @@ func preview(atoms ...string) []string {
 // FirstBootPlan is independent of the live host. A layout describes intent,
 // never authority to choose, open, or format a device.
 func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
+	if c.Kernel == "" {
+		c.Kernel = Kernels[0]
+	}
+
 	if err := c.Validate(); err != nil {
 		return FirstBoot{}, err
 	}
@@ -204,9 +233,18 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		p.Preview = append(p.Preview, map[string]string{"xfs": "sys-fs/xfsprogs", "btrfs": "sys-fs/btrfs-progs"}[c.FS])
 		check("CONFIG_"+strings.ToUpper(c.FS)+"_FS", "mount root", early)
 	}
-	p.Use = append(p.Use, "sys-kernel/installkernel dracut -ugrd", "sys-kernel/gentoo-kernel-bin initramfs -generic-uki")
+	p.Use = append(p.Use, "sys-kernel/installkernel dracut -ugrd")
 	p.Preview = append(p.Preview, "sys-kernel/installkernel[dracut]")
-	p.Kernel = preview("sys-kernel/gentoo-kernel-bin[initramfs]")
+	if c.Kernel == "binary" {
+		p.Use = append(p.Use, "sys-kernel/gentoo-kernel-bin initramfs -generic-uki")
+		p.Kernel = preview("sys-kernel/gentoo-kernel-bin[initramfs]")
+	} else {
+		p.Kernel = preview("sys-kernel/gentoo-sources")
+		p.Checklist = append(p.Checklist,
+			"Sources alone cannot boot. Start from a working distribution config or your own full .config.",
+			"Review storage and hardware, resolve Kconfig, and recheck the full result with --kernel-config.",
+			"Build the kernel and its modules. Install the modules before generating the matching initramfs. Keep a fallback entry.")
+	}
 	p.Checklist = append(p.Checklist,
 		"Check fstab against filesystem UUIDs. Mount the planned boot filesystems before kernel installation.",
 		"Inspect the generated initramfs for the storage controller, root filesystem, and required firmware.")
@@ -221,6 +259,10 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		"Set up a local login, networking, and hostname. Test console login and network access before adding a desktop.")
 	check("CONFIG_USER_NS", "review sandbox and container needs before choosing a user namespace policy", "")
 	p.Later = []string{"Keep the working binary kernel and boot entry. Trial custom kernel changes one at a time."}
+	p.kernelTools()
+	if c.Kernel == "custom" {
+		p.Later = []string{"Test networking, storage, and removable devices before trimming drivers. Keep rescue media and a known-good boot entry."}
+	}
 	if c.Session != "console" {
 		atom := "x11-base/xorg-server[xorg,elogind]"
 		p.LaterUse = []string{"x11-base/xorg-server xorg", "media-libs/libglvnd X"}

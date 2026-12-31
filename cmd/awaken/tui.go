@@ -21,6 +21,9 @@ import (
 )
 
 type screen struct {
+	ctx                         context.Context
+	confirm                     bool
+	notice                      string
 	report                      plan.Report
 	boot                        *bootReview
 	page, width, height, offset int
@@ -45,6 +48,8 @@ func (s *screen) cycle(key string) {
 		c.FS = next(c.FS, plan.Filesystems)
 	case "b":
 		c.Loader = next(c.Loader, plan.Loaders)
+	case "c":
+		c.Kernel = next(c.Kernel, plan.Kernels)
 	case "x":
 		c.Session = next(c.Session, plan.Sessions)
 	}
@@ -54,7 +59,9 @@ func (s *screen) cycle(key string) {
 	}
 	s.boot.FirstBoot = p
 	s.offset = 0
-	if key == "x" {
+	if key == "c" {
+		s.page = 3
+	} else if key == "x" {
 		s.page = 4
 	} else if s.page == 4 {
 		s.page = 1
@@ -64,17 +71,46 @@ func (s *screen) cycle(key string) {
 func (s *screen) Init() tea.Cmd { return nil }
 func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
+	case toolResult:
+		s.notice = m.message
 	case tea.WindowSizeMsg:
 		s.width, s.height = m.Width, m.Height
 	case tea.KeyPressMsg:
+		s.notice = ""
+		if s.confirm {
+			s.confirm = false
+			if m.String() == "y" {
+				return s, s.openTool(s.boot.Tools.Edit)
+			}
+			return s, nil
+		}
 		switch m.String() {
+		case "w", "e", "i", "v":
+			if s.boot == nil {
+				break
+			}
+			s.page, s.offset = 3, 0
+			tools := s.boot.Tools
+			switch m.String() {
+			case "w":
+				return s, s.openTool(tools.Watch)
+			case "e":
+				return s, s.openTool(tools.Review)
+			}
+			if s.boot.Choices.Kernel != "custom" {
+				s.notice = "Press c to select a custom kernel first."
+			} else if m.String() == "i" {
+				return s, s.openTool(tools.Trim)
+			} else {
+				s.confirm = true
+			}
 		case "q", "esc", "ctrl+c":
 			return s, tea.Quit
 		case "tab", "right", "l":
 			s.page, s.offset = (s.page+1)%len(s.tabs()), 0
 		case "shift+tab", "left", "h":
 			s.page, s.offset = (s.page+len(s.tabs())-1)%len(s.tabs()), 0
-		case "s", "f", "b", "x":
+		case "s", "f", "b", "x", "c":
 			if s.boot != nil {
 				s.cycle(m.String())
 			}
@@ -98,10 +134,15 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (s *screen) rows() int { return max(1, s.height-5) }
 func (s *screen) lines() []string {
 	var text string
-	if s.boot != nil {
+	if s.confirm {
+		text = "Run build tools from this trusted source tree?\n\n" + command(s.boot.Tools.Edit) + " --tui\n\nReview staged edits with p and effects with v. Only w with an output path saves a new fragment."
+	} else if s.boot != nil {
 		text = renderBoot(s.boot.FirstBoot, s.page)
 	} else {
 		text = render(s.report, s.page)
+	}
+	if s.notice != "" {
+		text = s.notice + "\n" + text
 	}
 	return strings.Split(ansi.Hardwrap(strings.TrimSpace(text), max(1, s.width-4), true), "\n")
 }
@@ -117,10 +158,19 @@ func (s *screen) View() tea.View {
 	}
 	hint := "Tab views   j/k scroll   q quit"
 	if s.boot != nil {
-		hint = "s storage  f fs  b loader  x session  Tab views  j/k scroll  q quit"
+		hint = "s storage  f fs  b loader  c kernel  x session  Tab views  j/k  q quit"
 	}
 	if s.boot != nil && s.width < 78 {
-		hint = "s/f/b/x  Tab  j/k  q quit"
+		hint = "s/f/b  c kernel  x session  Tab  j/k  q quit"
+	}
+	if s.boot != nil && s.page == 3 {
+		hint = "c kernel  w watch  e evidence  Tab views  j/k  q quit"
+		if s.boot.Choices.Kernel == "custom" {
+			hint = "c kernel  w watch  e evidence  i unobserved  v edit  Tab  j/k  q quit"
+		}
+	}
+	if s.confirm {
+		hint = "y run trusted Kconfig   any other key cancels"
 	}
 	rows := s.lines()
 	first := min(s.offset, max(0, len(rows)-s.rows()))
@@ -142,7 +192,7 @@ func (s *screen) View() tea.View {
 	}
 	if s.boot != nil {
 		c := s.boot.Choices
-		body = append(body, clip("  "+accent.Render(strings.Join([]string{c.Storage, c.FS, c.Loader, c.Session}, "  |  "))))
+		body = append(body, clip("  "+accent.Render(strings.Join([]string{c.Kernel, c.Storage, c.FS, c.Loader, c.Session}, "  |  "))))
 	} else {
 		body = append(body, "")
 	}
@@ -155,7 +205,7 @@ func interactive(ctx context.Context, r plan.Report, out io.Writer) error {
 	return runScreen(ctx, &screen{report: r}, out)
 }
 func interactiveBoot(ctx context.Context, b *bootReview, out io.Writer) error {
-	return runScreen(ctx, &screen{boot: b}, out)
+	return runScreen(ctx, &screen{boot: b, ctx: ctx}, out)
 }
 func runScreen(ctx context.Context, s *screen, out io.Writer) error {
 	f, ok := out.(*os.File)
@@ -164,4 +214,29 @@ func runScreen(ctx context.Context, s *screen, out io.Writer) error {
 	}
 	_, err := tea.NewProgram(s, tea.WithContext(ctx), tea.WithOutput(out)).Run()
 	return err
+}
+
+type toolResult struct{ message string }
+
+// Suspend the planner while Maize owns the terminal. Never execute the
+// package previews or parse shell syntax from a displayed command.
+func (s *screen) openTool(argv []string) tea.Cmd {
+	args := append(slices.Clone(argv[2:]), "--tui")
+	cmd, err := maizeCommand(s.ctx, args)
+	if err != nil {
+		s.notice = err.Error()
+		return nil
+	}
+	var diag strings.Builder
+	cmd.Stderr = &diag
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		if err != nil {
+			msg := strings.TrimSpace(diag.String())
+			if msg == "" {
+				msg = err.Error()
+			}
+			return toolResult{"Maize failed. " + fmt.Sprintf("%q", msg)}
+		}
+		return toolResult{"Back in the planner. The input configuration and its checks are unchanged."}
+	})
 }

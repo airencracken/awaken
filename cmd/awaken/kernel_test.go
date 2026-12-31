@@ -29,3 +29,15 @@ func TestKernelReview(t *testing.T) {
 		t.Fatal(rc, out.String(), stderr.String())
 	}
 }
+
+func TestKernelWatch(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "maize"), []byte("#!/bin/sh\nprintf '<%s>' \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	if code := run(t.Context(), []string{"kernel", "watch", "--once", "--json", "--reference-modules", "/mnt/a b"}, &out, &diag); code != 0 || out.String() != "<watch><--once><--json><--reference-modules></mnt/a b>" {
+		t.Fatal(code, out.String(), diag.String())
+	}
+}
