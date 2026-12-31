@@ -88,3 +88,16 @@ func TestKernelChoiceAndHandoff(t *testing.T) {
 		t.Fatal(s.boot.Choices)
 	}
 }
+
+func TestDeploymentConfirmation(t *testing.T) {
+	for _, apply := range []bool{false, true} {
+		s := screen{width: 90, height: 15, action: "Check the destination", applying: apply}
+		if !strings.Contains(s.View().Content, "Check the destination") {
+			t.Fatal(s.View().Content)
+		}
+		s.Update(tea.KeyPressMsg{Code: 'y'})
+		if s.approved != apply {
+			t.Fatal("confirmation ignored apply mode")
+		}
+	}
+}

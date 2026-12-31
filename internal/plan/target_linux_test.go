@@ -64,3 +64,25 @@ func TestDestinationPolicy(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestBootMountRequirements(t *testing.T) {
+	base := []Mount{{Path: "/mnt", Filesystem: "ext4", Device: "8:1", Root: "/"}, {Path: "/mnt/boot", Filesystem: "ext4", Device: "8:2", Root: "/"}, {Path: "/mnt/boot/efi", Filesystem: "vfat", Device: "8:3", Root: "/"}}
+	if got, err := bootMounts("/mnt", base, map[string]bool{}); err != nil || len(got) != 3 {
+		t.Fatal(got, err)
+	}
+	for _, change := range []func([]Mount) []Mount{
+		func(m []Mount) []Mount { return m[:2] }, func(m []Mount) []Mount { return append(m, m[1]) },
+		func(m []Mount) []Mount { m[1].ReadOnly = true; return m },
+		func(m []Mount) []Mount { m[1].Filesystem = "xfs"; return m },
+		func(m []Mount) []Mount { m[2].Root = "/sub"; return m },
+		func(m []Mount) []Mount { m[2].Device = m[1].Device; return m },
+		func(m []Mount) []Mount { m[0].Device = "host"; return m },
+	} {
+		if _, err := bootMounts("/mnt", change(append([]Mount(nil), base...)), map[string]bool{"host": true}); err == nil {
+			t.Fatal("accepted unsafe mount")
+		}
+	}
+	if _, err := BootMounts("/"); err == nil {
+		t.Fatal("running root allowed")
+	}
+}

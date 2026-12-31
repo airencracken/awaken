@@ -3,6 +3,7 @@ package plan
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"io"
@@ -89,33 +90,12 @@ type KernelConfig struct {
 // ReadKernelConfig checks only explicitly selected inputs. Never infer the
 // destination configuration from the live installer's running kernel.
 func ReadKernelConfig(name string) (KernelConfig, error) {
-	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	data, err := ConfigBytes(name)
 	if err != nil {
 		return KernelConfig{}, err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return KernelConfig{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return KernelConfig{}, fmt.Errorf("expected a regular kernel config")
-	}
-	const limit = 8 << 20
-	raw := &io.LimitedReader{R: f, N: limit + 1}
-	buf := bufio.NewReader(raw)
-	var source io.Reader = buf
-	if header, _ := buf.Peek(2); len(header) == 2 && header[0] == 0x1f && header[1] == 0x8b {
-		gz, err := gzip.NewReader(buf)
-		if err != nil {
-			return KernelConfig{}, err
-		}
-		defer gz.Close()
-		source = gz
-	}
-	reader := &io.LimitedReader{R: source, N: limit + 1}
-	scan := bufio.NewScanner(reader)
-	scan.Buffer(nil, limit+1)
+	scan := bufio.NewScanner(bytes.NewReader(data))
+	scan.Buffer(nil, len(data)+1)
 	k := KernelConfig{path: name, values: map[string]string{}}
 	for scan.Scan() {
 		line := strings.TrimSpace(scan.Text())
@@ -134,10 +114,47 @@ func ReadKernelConfig(name string) (KernelConfig, error) {
 	if err := scan.Err(); err != nil {
 		return KernelConfig{}, err
 	}
-	if raw.N == 0 || reader.N == 0 || len(k.values) == 0 {
+	if len(k.values) == 0 {
 		return KernelConfig{}, fmt.Errorf("provide a kernel config of at most 8 MiB before and after decompression")
 	}
 	return k, nil
+}
+
+// ConfigBytes reads the full plain or compressed seed, including string
+// and numeric settings that are not part of first-boot checks.
+func ConfigBytes(name string) ([]byte, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("expected a regular kernel config")
+	}
+	const limit = 8 << 20
+	raw := &io.LimitedReader{R: f, N: limit + 1}
+	buf := bufio.NewReader(raw)
+	var source io.Reader = buf
+	if header, _ := buf.Peek(2); len(header) == 2 && header[0] == 0x1f && header[1] == 0x8b {
+		gz, err := gzip.NewReader(buf)
+		if err != nil {
+			return nil, err
+		}
+		defer gz.Close()
+		source = gz
+	}
+	data, err := io.ReadAll(io.LimitReader(source, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if raw.N == 0 || len(data) > limit || len(data) == 0 {
+		return nil, fmt.Errorf("provide a kernel config of at most 8 MiB before and after decompression")
+	}
+	return data, nil
 }
 
 func preview(atoms ...string) []string {
@@ -259,7 +276,7 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		"Set up a local login, networking, and hostname. Test console login and network access before adding a desktop.")
 	check("CONFIG_USER_NS", "review sandbox and container needs before choosing a user namespace policy", "")
 	p.Later = []string{"Keep the working binary kernel and boot entry. Trial custom kernel changes one at a time."}
-	p.kernelTools()
+	p.kernelTools(crypt, lvm)
 	if c.Kernel == "custom" {
 		p.Later = []string{"Test networking, storage, and removable devices before trimming drivers. Keep rescue media and a known-good boot entry."}
 	}

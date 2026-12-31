@@ -187,3 +187,38 @@ func TestCompressedSeed(t *testing.T) {
 		}
 	}
 }
+
+func TestBootDeploymentTemplates(t *testing.T) {
+	for _, loader := range Loaders {
+		for _, kernel := range Kernels {
+			for _, storage := range Storage {
+				c := Choices{Kernel: kernel, Storage: storage, FS: "xfs", Loader: loader, Session: "console", Tree: "/src", Fragment: "/edit me"}
+				p, err := FirstBootPlan(c, KernelConfig{path: "/seed config"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				a := p.Tools.Stage
+				if loader != "grub-efi" {
+					if a != nil || p.Tools.Install != nil {
+						t.Fatal(p.Tools)
+					}
+					continue
+				}
+				crypt, lvm := strings.Contains(storage, "luks"), strings.Contains(storage, "lvm")
+				custom := kernel == "custom"
+				for flag, want := range map[string]bool{
+					"--apply": false, "--luks-uuid": crypt && !custom, "--cryptsetup": crypt && custom,
+					"--lv": lvm, "--lvm": lvm && custom, "--binary-root": !custom,
+					"/edit me": custom, "/seed config": custom, "xfs": true,
+				} {
+					if slices.Contains(a, flag) != want {
+						t.Fatal(c, flag, a)
+					}
+				}
+				if !slices.Contains(p.Tools.Install, "--target") || slices.Contains(p.Tools.Install, "--apply") {
+					t.Fatal(p.Tools)
+				}
+			}
+		}
+	}
+}

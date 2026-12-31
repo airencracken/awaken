@@ -21,6 +21,8 @@ import (
 )
 
 type screen struct {
+	action                      string
+	applying, approved          bool
 	ctx                         context.Context
 	confirm                     bool
 	notice                      string
@@ -32,6 +34,9 @@ type screen struct {
 var views = []string{"Summary", "Target", "Archive", "Next steps"}
 
 func (s *screen) tabs() []string {
+	if s.action != "" {
+		return []string{"Kernel deployment"}
+	}
 	if s.boot != nil {
 		return []string{"Summary", "Storage", "Packages", "Kernel", "Later"}
 	}
@@ -77,6 +82,10 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.width, s.height = m.Width, m.Height
 	case tea.KeyPressMsg:
 		s.notice = ""
+		if s.action != "" && s.applying && m.String() == "y" {
+			s.approved = true
+			return s, tea.Quit
+		}
 		if s.confirm {
 			s.confirm = false
 			if m.String() == "y" {
@@ -134,7 +143,9 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (s *screen) rows() int { return max(1, s.height-5) }
 func (s *screen) lines() []string {
 	var text string
-	if s.confirm {
+	if s.action != "" {
+		text = s.action
+	} else if s.confirm {
 		text = "Run build tools from this trusted source tree?\n\n" + command(s.boot.Tools.Edit) + " --tui\n\nReview staged edits with p and effects with v. Only w with an output path saves a new fragment."
 	} else if s.boot != nil {
 		text = renderBoot(s.boot.FirstBoot, s.page)
@@ -157,6 +168,12 @@ func (s *screen) View() tea.View {
 		header = tabs[s.page]
 	}
 	hint := "Tab views   j/k scroll   q quit"
+	if s.action != "" {
+		hint = "j/k scroll   q close"
+		if s.applying {
+			hint = "y apply   j/k scroll   q cancel"
+		}
+	}
 	if s.boot != nil {
 		hint = "s storage  f fs  b loader  c kernel  x session  Tab views  j/k  q quit"
 	}
@@ -239,4 +256,13 @@ func (s *screen) openTool(argv []string) tea.Cmd {
 		}
 		return toolResult{"Back in the planner. The input configuration and its checks are unchanged."}
 	})
+}
+
+func reviewAction(ctx context.Context, text string, apply bool, out io.Writer) (bool, error) {
+	if apply {
+		text = strings.TrimSuffix(text, "Preview only. Use --apply to proceed.\n")
+	}
+	s := &screen{action: text, applying: apply}
+	err := runScreen(ctx, s, out)
+	return s.approved, err
 }

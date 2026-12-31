@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stage a custom kernel, modules, and Maize initramfs or reuse a distribution
+  kernel with its initramfs. Preview the mounted target and install an
+  unsigned GRUB UEFI fallback without replacing an existing loader.
+
 - Choose a binary or custom kernel for first boot. Review suggested fixes
   for disabled boot requirements and optionally save a Kconfig fragment.
 - Open Maize from the Kernel tab or use `awaken kernel watch` to identify

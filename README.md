@@ -42,7 +42,7 @@ for the same choices on the command line.
    local binary packages with matching USE and source fallback.
 2. Plan storage tools first. Review firmware and licenses separately.
    Mount the boot filesystems before installing the kernel.
-   This baseline uses installkernel with dracut. Inspect the generated
+   The binary kernel uses installkernel with dracut. Inspect the generated
    initramfs and boot entry before testing from a console.
 3. After login, preview X separately. The no-elogind choice scopes its
    flags to Xorg. Check other consumers, input permissions, and graphics
@@ -90,15 +90,103 @@ drivers, and user namespace policy for review. Without a config, the planner
 leaves checks open and Maize discovers a local baseline. Press **p** in
 the editor to see pending edits, **v** to inspect effects, and **w** to
 save a new fragment when you supplied `--fragment`. No existing file is
-replaced. Merge the fragment into your working config, resolve dependencies,
-and rerun `first-boot --kernel-config` against the resulting full config.
-Build and install the kernel, modules, and initramfs separately.
+replaced. Pass the new fragment and the original config to `kernel stage`.
+Check the resulting `boot/config-RELEASE` before installation.
 
 JSON includes `choices.kernel` and `kernel_tools` with argument arrays for
 watch and review. Custom plans add `unobserved_argv` and `edit_argv`.
 The planner prints these commands without executing them. Running
 `edit_argv` separately executes kernel build tools and writes a fragment
 if an output was requested. Append `--tui` to review before saving.
+
+### Stage a bootable kernel
+
+For amd64 GRUB UEFI, `first-boot` prints two command templates. JSON puts
+them in `kernel_tools.stage_template_argv` and `install_template_argv`.
+Substitute the actual paths, release, and UUIDs. Both commands preview by
+default. Add `--apply` to each command individually to write. Use `--json`
+for automation or `--tui` to review and confirm with **y**.
+
+Run staging as an unprivileged user with trusted inputs and tools. Both
+routes need `grub-mkstandalone` and its x86_64-efi modules. Use a new output
+directory outside the target. The preview checks options. The build checks
+the inputs and runs the tools.
+
+**Distribution kernel.** After installing gentoo-kernel-bin in the target,
+use the exact release suffix from its files and the UUID of the filesystem
+that will mount at `/`. The example assumes a plain XFS root.
+
+```sh
+awaken kernel stage --binary-root /mnt/gentoo --release "$release" \
+  --fs xfs --device "UUID=$root_uuid" --output ./dist-boot
+```
+
+This copies `boot/vmlinuz-RELEASE`, `boot/config-RELEASE`,
+`boot/initramfs-RELEASE.img`, and `lib/modules/RELEASE`. Inspect the supplied
+dracut image for drivers, firmware, and unlock tools. For LUKS add
+`--luks-uuid "$luks_uuid"`. For LVM add `--lv vg0/root`.
+
+**Custom kernel.** Use a clean source tree, a full seed config, the kernel
+build dependencies, `depmod`, Maize with `boot` support, and a static BusyBox.
+Here the NVMe driver must be built in. Adjust the drivers to your hardware.
+
+```sh
+awaken kernel stage --kernel-tree /usr/src/linux --config ./working.config \
+  --fragment ./laptop.fragment --busybox ./busybox --jobs 4 \
+  --fs xfs --device "UUID=$root_uuid" --require-built-in EFI_PARTITION \
+  --require-built-in BLK_DEV_NVME --output ./custom-boot
+```
+
+Awaken resolves the optional fragment with `olddefconfig` in a private
+build directory and stops if Kconfig drops an edit. Maize checks early
+drivers before compilation. Awaken builds the kernel and configured modules,
+indexes them, and asks Maize for an initramfs. Include all early drivers in
+the kernel. Check any early firmware requirements separately.
+
+For custom encrypted root, use the **outer** LUKS UUID for `--device` and
+add `--cryptsetup ./cryptsetup`. For LVM add `--lvm ./lvm --lv vg0/root`.
+For unencrypted LVM use the PV partition device. Supply static tools.
+Both routes accept `--fs btrfs --subvol @` for a root subvolume named `@`.
+
+### Install on a mounted target
+
+Review `awaken.json` and the staged GRUB configuration. Mount the destination
+root, a separate unencrypted ext4 volume at its `/boot`, and a FAT EFI system
+partition at its `/boot/efi`. Run from the installer with access to procfs,
+sysfs, and the relevant device nodes and UUID links.
+
+```sh
+awaken kernel install --from ./custom-boot --target /mnt/gentoo
+awaken kernel install --from ./custom-boot --target /mnt/gentoo --apply --tui
+```
+
+Awaken checks mount identities, the root device, and SHA-256 hashes. Use only
+trusted bundles. Hashes detect changes and provide no publisher identity.
+Matching distribution config and module files can be reused. New files go
+in first, followed by the unsigned `EFI/BOOT/BOOTX64.EFI` fallback loader.
+An existing loader blocks installation. Awaken leaves NVRAM alone. Check
+firmware boot order, Secure Boot policy, and fstab. Keep rescue media handy.
+A power loss can leave partial files. BIOS GRUB and Extlinux are plan-only.
+
+JSON uses `awaken.kernel-stage/v1`, `awaken.kernel-install/v1`, and
+`awaken.kernel-error/v1`. Build progress goes to stderr.
+
+### Rehearse in QEMU
+
+Use a small test bundle built with `--serial --fs ext4 --device /dev/vda`
+and built-in virtio PCI and block, ext4, VFAT, serial console, and devtmpfs
+support. With static Awaken and BusyBox, QEMU, combined OVMF firmware, cpio,
+mke2fs, and mkfs.fat available, run as an ordinary user.
+
+```sh
+python3 scripts/rehearse-kernel.py --bundle ./test-boot --awaken ./bin/awaken \
+  --busybox ./busybox --firmware "$ovmf"
+```
+
+The first guest installs onto three temporary disks and checks that a
+second install fails. The second boots those disks through UEFI and GRUB,
+checks that the root starts read-only, and tests a remount and write.
+Look for `INSTALL-PASS` and `ROOT-PASS`.
 
 ### Remember occasional hardware
 
@@ -195,8 +283,8 @@ identify the current mount and device only for this session.
 | 1 | Blocked plan, or an inspection error on stderr. |
 | 2 | Invalid command or arguments. |
 
-There is no apply command. This preview cannot partition a disk, format a
-filesystem, extract an archive, install a package, or edit a boot entry.
+`awaken plan` is read-only. Awaken cannot partition disks, format
+filesystems, extract archives, or install packages.
 A clean review does not prove that a machine will boot.
 
 ## Where this is going

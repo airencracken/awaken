@@ -21,6 +21,8 @@ const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
+  awaken kernel stage --help
+  awaken kernel install --from DIR --target /mnt/gentoo [--apply] [--json | --tui]
   awaken kernel watch [--once] [--json | --tui]
   awaken kernel --kernel-tree DIR [--unobserved] [--live] [--json | --tui]
   awaken plan --target /mnt/gentoo [--json | --tui]
@@ -29,7 +31,8 @@ const usage = `Awaken  |  Bring Gentoo to life
 
 Check a mounted destination and optionally inspect one installation or backup archive.
 Plans are read-only. Kernel review can export a new fragment with --output.
-Exit 0 for a review, 1 for a blocker or inspection error, 2 for usage.
+Kernel stage and install write only with --apply. Check each command's --help.
+Exit 0 for success, 1 for a blocker or operation error, 2 for usage.
 `
 
 func run(ctx context.Context, args []string, out, stderr io.Writer) int {

@@ -195,6 +195,18 @@ func renderBoot(p plan.FirstBoot, page int) string {
 				fmt.Fprintf(&b, "  %-15s %s=%s  %s\n", strings.ToUpper(check.Status), check.Symbol, check.Value, check.Reason)
 			}
 		}
+		if len(p.Tools.Stage) > 0 {
+			fmt.Fprintln(&b, "\nStage and install  |  Unsigned GRUB UEFI fallback")
+			fmt.Fprintln(&b, "  Replace the placeholders and check the target paths. These commands only preview.")
+			if p.Choices.FS == "btrfs" {
+				fmt.Fprintln(&b, "  For a Btrfs subvolume, add --subvol NAME to the stage command.")
+			}
+			fmt.Fprintln(&b, "  "+command(p.Tools.Stage))
+			fmt.Fprintln(&b, "  "+command(p.Tools.Install))
+			fmt.Fprintln(&b, "  Add --apply to each step after reviewing it. Existing fallback loaders are preserved.")
+		} else {
+			fmt.Fprintln(&b, "  Plan only. Install this bootloader separately. Awaken currently installs GRUB UEFI only.")
+		}
 		fmt.Fprintln(&b, "\nBefore reboot")
 		lines(p.Checklist)
 	}

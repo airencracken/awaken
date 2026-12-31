@@ -20,13 +20,17 @@ const kernelHelp = `awaken kernel --kernel-tree DIR [--symbol TEXT] [--json | --
   --set SYMBOL=y|m|n         stage an edit with --live (repeatable)
   --output FILE              export a new fragment only (w in the editor)
 
+awaken kernel stage --help       build a new amd64 GRUB UEFI boot tree
+awaken kernel install --help     publish to a mounted target
+
 awaken kernel watch [--once] [--unbound] [--json | --tui]
   Watch PCI and USB devices on this machine. Use --reference-modules DIR
   for another kernel's aliases. Save --json output for --watch-log.
 
-Requires maize on PATH. For --tui, use a TUI build of maize.
+Review, watch, and custom builds require maize on PATH. For interactive
+review or watch, use a TUI build of maize.
 Options pass through to maize review --evidence or maize watch.
-No kernel is installed and no existing configuration is replaced.
+Stage and install require --apply to write. Review only exports new fragments.
 `
 
 func maizeCommand(ctx context.Context, args []string) (*exec.Cmd, error) {
@@ -44,6 +48,9 @@ func kernelReview(ctx context.Context, args []string, out, stderr io.Writer) int
 	if len(args) == 0 || len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprint(out, kernelHelp)
 		return 0
+	}
+	if args[0] == "stage" || args[0] == "install" {
+		return kernelAction(ctx, args[0], args[1:], out, stderr)
 	}
 	cmd, err := maizeCommand(ctx, args)
 	if err != nil {

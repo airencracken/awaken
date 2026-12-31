@@ -6,13 +6,15 @@ import "slices"
 // KernelTools contains operator-invoked commands. Keep paths as distinct
 // arguments, including when a configuration came from removable media.
 type KernelTools struct {
-	Watch  []string `json:"watch_argv"`
-	Review []string `json:"review_argv"`
-	Trim   []string `json:"unobserved_argv,omitempty"`
-	Edit   []string `json:"edit_argv,omitempty"`
+	Watch   []string `json:"watch_argv"`
+	Review  []string `json:"review_argv"`
+	Trim    []string `json:"unobserved_argv,omitempty"`
+	Stage   []string `json:"stage_template_argv,omitempty"`
+	Install []string `json:"install_template_argv,omitempty"`
+	Edit    []string `json:"edit_argv,omitempty"`
 }
 
-func (p *FirstBoot) kernelTools() {
+func (p *FirstBoot) kernelTools(crypt, lvm bool) {
 	c := p.Choices
 	tree := c.Tree
 	if tree == "" {
@@ -45,6 +47,38 @@ func (p *FirstBoot) kernelTools() {
 				t.Edit = append(t.Edit, "--set", check.Symbol+"=y")
 			}
 		}
+	}
+	if c.Loader == "grub-efi" {
+		t.Stage = []string{"awaken", "kernel", "stage", "--output", "NEW_DIR", "--fs", c.FS}
+		if c.Kernel == "custom" {
+			config := p.Config
+			if config == "" {
+				config = "FULL_CONFIG"
+			}
+			device := "UUID=FILESYSTEM_UUID"
+			if crypt {
+				device = "UUID=LUKS_UUID"
+				t.Stage = append(t.Stage, "--cryptsetup", "STATIC_CRYPTSETUP")
+			} else if lvm {
+				device = "/dev/PV_PARTITION"
+			}
+			if lvm {
+				t.Stage = append(t.Stage, "--lvm", "STATIC_LVM")
+			}
+			t.Stage = append(t.Stage, "--device", device, "--kernel-tree", tree, "--config", config, "--busybox", "STATIC_BUSYBOX", "--require-built-in", "EFI_PARTITION")
+			if c.Fragment != "" {
+				t.Stage = append(t.Stage, "--fragment", c.Fragment)
+			}
+		} else {
+			t.Stage = append(t.Stage, "--binary-root", "/mnt/gentoo", "--release", "RELEASE", "--device", "UUID=FILESYSTEM_UUID")
+			if crypt {
+				t.Stage = append(t.Stage, "--luks-uuid", "LUKS_UUID")
+			}
+		}
+		if lvm {
+			t.Stage = append(t.Stage, "--lv", "vg0/root")
+		}
+		t.Install = []string{"awaken", "kernel", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo"}
 	}
 	p.Tools = t
 }

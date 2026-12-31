@@ -18,3 +18,7 @@ func interactive(context.Context, plan.Report, io.Writer) error {
 func interactiveBoot(context.Context, *bootReview, io.Writer) error {
 	return errors.New("build with make tui for interactive review")
 }
+
+func reviewAction(context.Context, string, bool, io.Writer) (bool, error) {
+	return false, errors.New("build with make tui for interactive review")
+}

@@ -13,9 +13,12 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 type Mount struct {
+	Source     string `json:"source,omitempty"`
 	Path       string `json:"path"`
 	ID         int    `json:"mount_id"`
 	Device     string `json:"major_minor"`
@@ -123,7 +126,7 @@ func (t *Target) mounts(r io.Reader, id int) error {
 			return errors.New("invalid kernel mount ID")
 		}
 		ro := func(s string) bool { return strings.Contains(","+s+",", ",ro,") }
-		m := Mount{Path: path, ID: n, Device: fields[2], Root: unescape.Replace(fields[3]), Filesystem: fs[0], ReadOnly: ro(fields[5]) || ro(fs[2])}
+		m := Mount{Source: unescape.Replace(fs[1]), Path: path, ID: n, Device: fields[2], Root: unescape.Replace(fields[3]), Filesystem: fs[0], ReadOnly: ro(fields[5]) || ro(fs[2])}
 		if path != t.Path {
 			t.Nested = append(t.Nested, m)
 			continue
@@ -134,4 +137,57 @@ func (t *Target) mounts(r io.Reader, id int) error {
 		t.Mount = &m
 	}
 	return sc.Err()
+}
+
+// BootMounts requires the distinct filesystems in the first-boot plan. Match
+// mount IDs again on the open directories before writing through them.
+func BootMounts(name string) ([]Mount, error) {
+	t, err := inspectTarget(name)
+	if err != nil {
+		return nil, err
+	}
+	if t.Mount == nil {
+		return nil, errors.New("mount the target root before installing")
+	}
+	mounts := append([]Mount{*t.Mount}, t.Nested...)
+	used := map[string]bool{}
+	for _, p := range []string{"/", "/boot", "/boot/efi"} {
+		var st syscall.Stat_t
+		if err := syscall.Stat(p, &st); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, err
+		}
+		used[fmt.Sprintf("%d:%d", unix.Major(st.Dev), unix.Minor(st.Dev))] = true
+	}
+	return bootMounts(t.Path, mounts, used)
+}
+
+func bootMounts(base string, mounts []Mount, used map[string]bool) ([]Mount, error) {
+	var result []Mount
+	for i, name := range []string{base, filepath.Join(base, "boot"), filepath.Join(base, "boot/efi")} {
+		var hit *Mount
+		for j, m := range mounts {
+			if m.Path != name {
+				continue
+			}
+			if hit != nil {
+				return nil, fmt.Errorf("stacked mounts at %q", name)
+			}
+			hit = &mounts[j]
+		}
+		if hit == nil || hit.ReadOnly || used[hit.Device] {
+			return nil, fmt.Errorf("need a distinct writable mount at %q, separate from the running system", name)
+		}
+		if i == 0 && hit.Root != "/" && hit.Filesystem != "btrfs" {
+			return nil, errors.New("refusing a target rooted in a filesystem subdirectory")
+		}
+		if i == 1 && hit.Filesystem != "ext4" || i == 2 && hit.Filesystem != "vfat" || i > 0 && hit.Root != "/" {
+			return nil, fmt.Errorf("expected separate ext4 /boot and FAT EFI volumes, check %q", name)
+		}
+		used[hit.Device] = true
+		result = append(result, *hit)
+	}
+	return result, nil
 }
