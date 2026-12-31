@@ -27,6 +27,13 @@ func TestCLI(t *testing.T) {
 		}
 	}
 	call(0, "--help")
+	for _, opt := range []string{"--version", "version"} {
+		call(0, opt)
+		if out.String() != "awaken 0.0.1\n" || stderr.Len() != 0 {
+			t.Fatal(out.String(), stderr.String())
+		}
+		call(2, opt, "plan")
+	}
 	call(2, "install")
 	call(2, "plan", "--target", dir, "--json", "--tui")
 	call(2, "plan", "--target", dir, "--stage3", "a", "--stage4", "b")

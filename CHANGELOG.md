@@ -1,0 +1,17 @@
+# Changelog
+
+## v0.0.1
+
+First developer preview. Awaken reviews a mounted Gentoo destination and a
+stage3 installation archive or stage4 backup. It leaves the system untouched.
+
+- Check for missing mounts, nested filesystems, existing files, and read-only
+  destinations. Awaken refuses the running root.
+- Inspect archive metadata and check a SHA-512 digest from a trusted source.
+  A matching checksum alone cannot establish who published an archive.
+- Review the same findings in plain text, JSON (`awaken.plan/v1`), or the
+  optional Bubble Tea interface. Use `awaken --version` to identify a build.
+
+Try `awaken plan --target /mnt/gentoo` or `awaken-tui plan --target /mnt/gentoo --tui`.
+A blocked plan exits with status 1. Awaken cannot partition disks, format
+filesystems, extract archives, or install a bootloader.

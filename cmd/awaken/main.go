@@ -15,8 +15,11 @@ import (
 	"github.com/airencracken/awaken/internal/plan"
 )
 
+const version = "0.0.1"
+
 const usage = `Awaken  |  Bring Gentoo to life
 
+  awaken --version
   awaken plan --target /mnt/gentoo [--json | --tui]
   awaken plan --target /mnt/gentoo --stage3 FILE --sha512 HEX
   awaken plan --target /mnt/gentoo --stage4 FILE --sha512 HEX
@@ -29,6 +32,14 @@ Exit 0 for a review, 1 for a blocker or inspection error, 2 for usage.
 func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "help" || args[0] == "-h" {
 		fmt.Fprint(out, usage)
+		return 0
+	}
+	if args[0] == "--version" || args[0] == "version" {
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "awaken version accepts no arguments")
+			return 2
+		}
+		fmt.Fprintln(out, "awaken", version)
 		return 0
 	}
 	if args[0] != "plan" {

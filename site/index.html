@@ -20,7 +20,7 @@
 <main id="main">
 	<section class="wrap hero">
 		<div>
-			<span class="badge">Developer preview</span>
+			<span class="badge">Developer preview · v0.0.1</span>
 			<h1>Bring Gentoo<br><em>to life.</em></h1>
 			<p>Planning a fresh install or bringing back an old system? Check where your files would land, spot nested mounts, and catch a missing disk before you write.</p>
 			<div class="actions"><a class="primary" href="#review">Try a plan <span aria-hidden="true">→</span></a><a href="#start">Build from source</a></div>
@@ -50,8 +50,8 @@
 		</div>
 	</section>
 	<section id="start" class="wrap split">
-		<div><h2>Start with a mount.</h2><p>Build on Linux with Go 1.26 or newer and Make. Choose an already mounted destination. Run the check as a user who can read that directory.</p><p>Add <code>--stage3</code> for a fresh install or <code>--stage4</code> for a backup. Supply the file and a trusted <code>--sha512</code> digest to review the archive. Awaken cannot partition, format, extract files, or change a boot entry.</p></div>
-		<div><pre><code>git clone https://github.com/airencracken/awaken.git
+		<div><h2>Start with a mount.</h2><p><a href="https://github.com/airencracken/awaken/releases/tag/v0.0.1">Download the Linux amd64 preview</a> or build on Linux with Go 1.26 or newer and Make. Choose an already mounted destination. Run the check as a user who can read that directory.</p><p>Add <code>--stage3</code> for a fresh install or <code>--stage4</code> for a backup. Supply the file and a trusted <code>--sha512</code> digest to review the archive. Awaken cannot partition, format, extract files, or change a boot entry.</p></div>
+		<div><pre><code>git clone --depth 1 --branch v0.0.1 https://github.com/airencracken/awaken.git
 cd awaken
 make build tui
 bin/awaken plan --target /mnt/gentoo

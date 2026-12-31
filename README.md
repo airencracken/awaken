@@ -1,5 +1,7 @@
 # Awaken
 
+[Field guide](https://airencracken.github.io/awaken/) · [Linux amd64 downloads and checksums](https://github.com/airencracken/awaken/releases/tag/v0.0.1)
+
 **Bring Gentoo to life.** Awaken is a guided Gentoo installer in early
 development. Review a mounted destination and optionally inspect a
 stage3 installation archive or a stage4 backup without extracting it.
