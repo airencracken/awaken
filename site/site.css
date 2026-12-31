@@ -41,6 +41,10 @@ nav {gap: clamp(16px, 2.2vw, 40px)}
 .brand {font-size: 29px; font-weight: 780; gap: 9px; letter-spacing: -.06em}
 .brand:hover {text-decoration: none}
 .git {margin-left: auto}
+.top .support {color: var(--accent)}
+@media (max-width: 1050px) {
+	.support span {display: none}
+}
 #theme {border: 0; border-left: 1px solid var(--line); padding: 2px 0 2px 18px; background: none; color: inherit; cursor: pointer}
 #theme svg {display: block; width: 20px; fill: none; stroke: currentColor; stroke-width: 1.7}
 .dark #theme svg {fill: currentColor}
@@ -99,4 +103,7 @@ footer strong {margin-right: auto}
 	code, pre {font-size: .78rem}
 	.actions {gap: 8px}
 	.actions a {font-size: .82rem; padding: 10px}
+}
+@media(max-width: 390px) {
+	nav {font-size: .76rem; gap: 5px}
 }
