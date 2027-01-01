@@ -73,7 +73,7 @@ func TestDracutPipeline(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || r.Initramfs != "dracut" || !slices.Equal(calls, []string{"olddefconfig", "check", "bzImage", "modules_install", "depmod", "dracut", "grub-mkstandalone"}) {
+			if err != nil || r.Initramfs != "dracut" || !slices.Equal(calls, []string{"olddefconfig", "check-grub", "check", "bzImage", "modules_install", "depmod", "dracut", "grub-mkstandalone"}) {
 				t.Fatal(err, calls)
 			}
 			cfg, err := os.ReadFile(filepath.Join(o.Output, r.Boot, "grub.cfg"))

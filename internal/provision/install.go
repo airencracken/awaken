@@ -3,6 +3,14 @@ package provision
 
 import "strings"
 
+// GNU tar can report metadata loss on stderr and still exit successfully.
+// Leave the diagnostic inside the guest. Never echo untrusted archive paths.
+const extractStage = `extract_stage() {
+	stage-tar --extract --file="$1" --use-compress-program=xz --numeric-owner \
+		--same-permissions --delay-directory-restore --acls --xattrs \
+		--xattrs-include='*' -C "$2" 2>"$3" && test ! -s "$3"
+}`
+
 func (s *System) install(b *strings.Builder, verify bool) {
 	b.WriteString(`step=media
 run mkdir /media
@@ -14,7 +22,8 @@ umask 022
 if test -d /mnt/lost+found; then run rmdir /mnt/lost+found; fi
 run awaken plan --target /mnt --stage3 /media/stage3.tar.xz --sha512 ` + s.SHA512 + ` --json
 step=stage3-extract
-run tar -xJf /media/stage3.tar.xz --numeric-owner -C /mnt
+` + extractStage + `
+run extract_stage /media/stage3.tar.xz /mnt /tmp/stage-errors
 run test -x /mnt/sbin/init
 `)
 	}

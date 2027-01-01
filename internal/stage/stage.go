@@ -188,6 +188,11 @@ func stage(ctx context.Context, o Options, log io.Writer, run runner) (Report, e
 	var entry string
 	if r.Mode == "custom" {
 		r.Release, err = build(ctx, o, dir, root, log, run, func(config string) error {
+			// Run with the same restricted environment as the final loader
+			// build. Looking up the executable misses unavailable libraries.
+			if e := run(ctx, dir, log, "grub-mkstandalone", "--version"); e != nil {
+				return fmt.Errorf("cannot start GRUB before kernel compilation: %w", e)
+			}
 			if r.Initramfs != "maize" {
 				v, e := resolved(dir, nil)
 				if e != nil {

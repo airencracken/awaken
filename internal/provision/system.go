@@ -77,7 +77,7 @@ func (p *Plan) WithSystem(m stage.Profile, s Sources) error {
 		return err
 	}
 	p.System = &System{AllowRoot: s.AllowRoot, Machine: m, Boot: boot, SHA512: strings.ToLower(s.SHA512), KeyID: id, Packages: s.Packages, sources: s, publicKey: key}
-	p.Steps = append(p.Steps, "Verify the stage3 SHA-512 and inspect the archive before extraction.")
+	p.Steps = append(p.Steps, "Verify the stage3 SHA-512 and inspect the archive. Restore numeric owners, modes, ACLs, and extended attributes with GNU tar.")
 	if packages {
 		p.Steps = append(p.Steps, "Use Arise to preview and apply an offline binary-only plan for "+strings.Join(s.Packages, ", ")+".")
 	}

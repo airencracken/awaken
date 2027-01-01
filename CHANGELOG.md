@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Restore stage3 ACLs and extended attributes with GNU tar in system
+  images. Extraction warnings stop publication.
+- Catch a broken GRUB executable before compiling a custom kernel.
+  Rehearse fresh Maize builds with `scripts/rehearse-system.py --kernel-tree`
+  and `--repeat`, then check the running kernel release over SSH.
+
 - Choose OpenRC or systemd in the installation guide and first-boot
   planner. The systemd path configures networkd, resolved, and SSH
   for a fresh Gentoo stage3.

@@ -50,6 +50,8 @@ func (p Plan) tools(t Tools) map[string]string {
 	if p.System != nil {
 		tools["awaken"] = "/proc/self/exe"
 		tools["xz-real"] = "xz"
+		// Give GNU tar its own name so BusyBox cannot shadow it.
+		tools["stage-tar"] = "tar"
 	}
 	if p.Loader == "grub-efi" {
 		tools["mkfs.fat"] = "mkfs.fat"

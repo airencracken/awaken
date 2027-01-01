@@ -273,9 +273,11 @@ authorizes the same key for root.
 
 - `--kernel` runs the installer guests. The staged bundle supplies the
   kernel for the installed OS. Check the target network driver. The
-  installer needs the storage tools above, XZ Utils in PATH, and BusyBox
-  with XZ tar extraction. This path uses numeric owners but does not
-  restore extended attributes or ACLs. Use manual extraction if needed.
+  installer needs the storage tools above, XZ Utils, and GNU tar with
+  ACL and extended attribute support in PATH. Awaken brings the tools
+  into the guest, restores numeric owners, permissions, ACLs, and all
+  xattr namespaces, and stops on extraction warnings. Only use a trusted
+  stage3. Enable ACL support for your root filesystem in both kernels.
 - Generate a new UUID per disk. For Maize with LUKS, give the bundle the
   outer UUID. For dracut or genkernel, use a filesystem UUID and a
   separate `--luks-uuid` when encrypted. For unencrypted LVM use dracut
@@ -302,16 +304,49 @@ Use a serial boot bundle with virtio networking. It boots a disposable
 snapshot, connects over loopback SSH, checks PID 1 and the mounts, and
 requires rejection of a second key and root login.
 
+### Rehearse an encrypted installation from source
+
+Run two independent installations using a trusted clean amd64 source
+tree, a complete kernel config, static helpers, and a matching stage3.
+The example uses the OpenRC stage3 whose signed digest you verified.
+It needs Maize and GRUB tools on PATH. Change the init selection and
+archive together to rehearse systemd.
+
+```sh
+bin/awaken guide --batch --hostname kestrel --user alex --login ssh \
+  --init openrc --storage luks-lvm --lv kestrel/root --fs xfs \
+  --kernel custom --initramfs maize --disk-size 8GiB --save ./trial.json || exit 1
+python3 scripts/rehearse-system.py --awaken bin/awaken --profile ./trial.json \
+  --kernel-tree /usr/src/linux --config ./guest.config --jobs 8 \
+  --busybox ./busybox --cryptsetup ./cryptsetup --lvm ./lvm \
+  --stage3 ./stage3.tar.xz --sha512 "$expected" --firmware ./OVMF.fd \
+  --arise ./arise --repository ./gentoo --binpkgs ./binpkgs \
+  --package app-arch/lz4 --package dev-libs/snowball-stemmer --kvm --repeat 2
+```
+
+Each run builds a new kernel, Maize initramfs, and GRUB EFI loader.
+It uses a fresh UUID, passphrase, SSH keys, and disposable disk. The
+new kernel runs the installer and the installed system. Include built-in
+virtio PCI, block, and network drivers, a serial console, GPT, ext4,
+VFAT, XFS with POSIX ACLs, and device mapper with dm-crypt. Pass a
+separate installer kernel with `--kernel` if necessary. After SSH login,
+the script checks the running kernel release against the staged manifest.
+The script removes its temporary files after each run, including failures.
+
 The KVM rehearsal passed on XFS with a custom 7.3.0-gentoo kernel and
-a Maize initramfs in both of these configurations.
+a Maize initramfs in the following configurations.
 
 | amd64 stage3 | Storage | Offline package check |
 | --- | --- | --- |
 | OpenRC 20260906T170102Z | LVM inside LUKS2 | Installed lz4 and snowball-stemmer |
-| systemd 20261231T001550Z | Plain GPT partition | Reinstalled lz4 and installed snowball-stemmer |
+| systemd 20261231T001550Z | Plain GPT partition or LVM inside LUKS2 | Reinstalled lz4 and installed snowball-stemmer |
 
-Both guests mounted root, `/boot`, and the EFI partition and retained the
-requested world entries across boot. These tests cover virtual hardware.
+Two clean kernel builds booted encrypted OpenRC installations. One
+initial SSH check timed out. Four subsequent snapshot boots of that
+disk passed. The harness now waits briefly at the LUKS prompt before
+sending input. A separate OpenRC fixture retained a named ACL, a default
+directory ACL, a user xattr, a hard link, mode, and numeric ownership
+after boot. These checks cover virtual hardware and wired networking.
 
 ### Plan an encrypted laptop
 

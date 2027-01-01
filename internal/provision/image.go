@@ -88,7 +88,7 @@ func (p Plan) boot(ctx context.Context, t Tools, image string, key []byte, verif
 			if bytes.Contains(log.buffer.Bytes(), []byte("AWAKEN-FAILED "+step)) {
 				advice := map[string]string{
 					"stage3-check":    "Check the signed stage3 digest, archive contents, and available root space.",
-					"stage3-extract":  "Check the XZ stage3 and BusyBox tar support.",
+					"stage3-extract":  "Check the XZ stage3, GNU tar with ACL and xattr support, and filesystem metadata support in the installer kernel.",
 					"packages":        "Check the Arise binary, package names, repository, and matching binary packages and USE flags.",
 					"install":         "Check that the stage3 matches the profile init system and that the bundle is complete.",
 					"services":        "Check the network and SSH services in the selected stage3.",

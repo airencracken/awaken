@@ -35,6 +35,7 @@ Use trusted tools and a trusted kernel. Encrypted images prompt twice on a
 terminal or use the exact bytes of a private key file. Never pass a secret
 on the command line. Storage only by default. For a system image, use a
 GRUB UEFI SSH profile, trusted OpenRC or systemd stage3, and a matching UUID boot bundle.
+System images require XZ Utils and GNU tar with ACL and extended attribute support.
 Only use trusted offline package inputs. Verification checks installed files
 and mounts. Test the firmware boot separately.
 `

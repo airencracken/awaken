@@ -96,7 +96,11 @@ func tools(t *testing.T, fail string, calls *[]string) runner {
 			}
 			fmt.Fprintf(out, `{"schema":"maize.boot/v1","device":%q,"kernel_check":{"missing":[]},"entry":"linux %s rootfstype=xfs ro\ninitrd %s","created":%t}`, get("--device"), get("--linux"), get("--initrd"), write)
 		case "grub-mkstandalone":
-			put(t, get("-o"), "efi")
+			if slices.Equal(args, []string{"--version"}) {
+				name = "check-grub"
+			} else {
+				put(t, get("-o"), "efi")
+			}
 		default:
 			t.Fatal(name)
 		}
@@ -112,7 +116,7 @@ func TestPipeline(t *testing.T) {
 	o := custom(t)
 	var calls []string
 	r, err := stage(t.Context(), o, io.Discard, tools(t, "", &calls))
-	if err != nil || !r.Applied || !slices.Equal(calls, []string{"olddefconfig", "preflight", "bzImage", "modules_install", "depmod", "initramfs", "grub-mkstandalone"}) {
+	if err != nil || !r.Applied || !slices.Equal(calls, []string{"olddefconfig", "check-grub", "preflight", "bzImage", "modules_install", "depmod", "initramfs", "grub-mkstandalone"}) {
 		t.Fatal(err, r, calls)
 	}
 	if _, err := os.Lstat(o.Output + "/lib/modules/7.3-test/build"); !os.IsNotExist(err) {
@@ -131,7 +135,7 @@ func TestPipeline(t *testing.T) {
 }
 
 func TestFailedBuildDoesNotPublish(t *testing.T) {
-	for _, fail := range []string{"rejected", "missing", "olddefconfig", "preflight", "bzImage", "modules_install", "depmod", "initramfs", "grub-mkstandalone"} {
+	for _, fail := range []string{"rejected", "missing", "olddefconfig", "check-grub", "preflight", "bzImage", "modules_install", "depmod", "initramfs", "grub-mkstandalone"} {
 		t.Run(fail, func(t *testing.T) {
 			o := custom(t)
 			var calls []string
@@ -142,7 +146,7 @@ func TestFailedBuildDoesNotPublish(t *testing.T) {
 			if fail == "missing" && !strings.Contains(err.Error(), "CONFIG_XFS_FS") {
 				t.Fatal(err)
 			}
-			if (fail == "missing" || fail == "rejected") && slices.Contains(calls, "bzImage") {
+			if (fail == "missing" || fail == "rejected" || fail == "check-grub") && slices.Contains(calls, "bzImage") {
 				t.Fatal(calls)
 			}
 			if _, err := os.Stat(o.Output); !os.IsNotExist(err) {
