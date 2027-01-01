@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -95,48 +94,29 @@ func publicKey(b []byte) (string, string, error) {
 var fatID = regexp.MustCompile(`^[a-fA-F0-9]{4}-[a-fA-F0-9]{4}$`)
 
 func mountedFstab(mounts []plan.Mount, subvol string) (string, error) {
-	ids, err := deviceUUIDs()
-	if err != nil {
-		return "", err
-	}
-	return fstab(mounts, subvol, ids, blockID)
+	return fstab(mounts, subvol, deviceIdentity, blockID)
 }
 
-func deviceUUIDs() (map[string]string, error) {
-	const dir = "/dev/disk/by-uuid"
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	ids := map[string]string{}
-	for _, e := range entries {
-		if !uuid.MatchString(e.Name()) && !fatID.MatchString(e.Name()) {
-			continue
-		}
-		dev, err := blockID(filepath.Join(dir, e.Name()))
-		if err == nil {
-			if _, ok := ids[dev]; ok {
-				ids[dev] = ""
-			} else {
-				ids[dev] = e.Name()
-			}
-		}
-	}
-	return ids, nil
-}
-
-func fstab(mounts []plan.Mount, subvol string, ids map[string]string, lookup func(string) (string, error)) (string, error) {
+func fstab(mounts []plan.Mount, subvol string, read func(string, string) (string, error), lookup func(string) (string, error)) (string, error) {
 	if len(mounts) != 3 || subvol != "" && !subvolume.MatchString(subvol) {
 		return "", errors.New("invalid mount layout")
 	}
 	var b strings.Builder
 	used := map[string]bool{}
 	for i, m := range mounts {
-		dev, err := lookup(m.Source)
-		if err != nil || ids[dev] == "" || used[dev] || (i < 2 && !uuid.MatchString(ids[dev])) || (i == 2 && !fatID.MatchString(ids[dev])) {
-			return "", fmt.Errorf("need a unique filesystem UUID for %q in /dev/disk/by-uuid", m.Path)
+		dev, err := mountedDevice(m, lookup)
+		if err != nil {
+			return "", err
 		}
-		used[dev] = true
+		id, err := read(dev, m.Filesystem)
+		if err != nil {
+			return "", fmt.Errorf("identify %q: %w", m.Path, err)
+		}
+		key := strings.ToLower(id)
+		if used[dev] || used[key] || (i < 2 && !uuid.MatchString(id)) || (i == 2 && !fatID.MatchString(id)) {
+			return "", fmt.Errorf("need a unique filesystem UUID for %q", m.Path)
+		}
+		used[dev], used[key] = true, true
 		opts := "defaults"
 		if i == 0 && subvol != "" {
 			opts += ",subvol=" + subvol
@@ -144,7 +124,7 @@ func fstab(mounts []plan.Mount, subvol string, ids map[string]string, lookup fun
 		if i == 2 {
 			opts = "umask=0077"
 		}
-		fmt.Fprintf(&b, "UUID=%s %s %s %s 0 0\n", ids[dev], []string{"/", "/boot", "/boot/efi"}[i], m.Filesystem, opts)
+		fmt.Fprintf(&b, "UUID=%s %s %s %s 0 0\n", id, []string{"/", "/boot", "/boot/efi"}[i], m.Filesystem, opts)
 	}
 	return b.String(), nil
 }

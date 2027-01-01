@@ -45,3 +45,16 @@ func TestDiskScreen(t *testing.T) {
 		t.Fatal("cannot leave browser")
 	}
 }
+
+func TestProbeScreen(t *testing.T) {
+	r, err := reviewDisks(testDisks(), "/dev/vdb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Disks[0].Samples = map[string]diskSample{"8:16": {Formats: []string{"xfs"}, Nonzero: true}}
+	s := diskScreen{report: r, width: 90, height: 14, probe: true}
+	view := s.View().Content
+	if !strings.Contains(view, "[probe: xfs]") || !strings.Contains(view, "cannot prove") {
+		t.Fatal(view)
+	}
+}

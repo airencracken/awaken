@@ -35,6 +35,8 @@ class Storage(unittest.TestCase):
 				match = json.loads((tree / "storage.json").read_text())
 				wrong = json.loads((tree / "mismatch.json").read_text())
 				self.assertEqual(match["storage"], expected)
+				self.assertIn("--probe",cmd)
+				self.assertIn("crypto_LUKS",cmd)
 				self.assertEqual(match.get("lv", ""), lv)
 				self.assertNotEqual(match, wrong)
 				self.assertLess(cmd.index("storage_layers"), cmd.index("GUIDE-STACK-PASS"))
@@ -45,6 +47,7 @@ class Storage(unittest.TestCase):
 		for generator in ("genkernel", "dracut"):
 			uid, setup = storage(dict(info, initramfs=generator, root_device="UUID="+FS, luks_uuid=OUTER))
 			self.assertEqual(uid, FS)
+			self.assertNotIn("by-uuid",setup)
 			self.assertIn("luksFormat --uuid "+OUTER, setup)
 			self.assertLess(setup.index("cryptsetup open"), setup.index("lvm vgcreate"))
 			self.assertLess(setup.index("device=/dev/vg-test/lv-root"), setup.index("dd if="))

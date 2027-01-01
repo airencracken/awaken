@@ -72,22 +72,27 @@ func TestPublicKey(t *testing.T) {
 func TestPersistentMounts(t *testing.T) {
 	const fs = "6d880951-1bad-412c-8da3-50e549ee5ca1"
 	const boot = "eb880951-1bad-412c-8da3-50e549ee5ca2"
-	ms := []plan.Mount{{Source: "inner", Filesystem: "btrfs"}, {Source: "boot", Filesystem: "ext4"}, {Source: "esp", Filesystem: "vfat"}}
+	ms := []plan.Mount{{Source: "inner", Filesystem: "btrfs"}, {Source: "boot", Device: "boot", Filesystem: "ext4"}, {Source: "esp", Device: "esp", Filesystem: "vfat"}}
 	ids := map[string]string{"inner": fs, "boot": boot, "esp": "CAFE-ABCD"}
 	lookup := func(s string) (string, error) { return s, nil }
-	tab, err := fstab(ms, "@/root", ids, lookup)
+	read := func(d, fs string) (string, error) { return ids[d], nil }
+	tab, err := fstab(ms, "@/root", read, lookup)
 	want := "UUID=" + fs + " / btrfs defaults,subvol=@/root 0 0\nUUID=" + boot + " /boot ext4 defaults 0 0\nUUID=CAFE-ABCD /boot/efi vfat umask=0077 0 0\n"
 	if err != nil || tab != want {
 		t.Fatal(err, tab)
 	}
-	if _, err = fstab(ms, "@/root\n/dev/sda", ids, lookup); err == nil {
+	if _, err = fstab(ms, "@/root\n/dev/sda", read, lookup); err == nil {
 		t.Fatal("unsafe subvolume")
 	}
-	if _, err = fstab(ms, "", ids, func(string) (string, error) { return "inner", nil }); err == nil {
+	if _, err = fstab(ms, "", read, func(string) (string, error) { return "inner", nil }); err == nil {
 		t.Fatal("same block device")
 	}
+	ids["boot"] = strings.ToUpper(fs)
+	if _, err = fstab(ms, "", read, lookup); err == nil {
+		t.Fatal("duplicate filesystem UUIDs")
+	}
 	delete(ids, "boot")
-	if _, err = fstab(ms, "", ids, lookup); err == nil {
+	if _, err = fstab(ms, "", read, lookup); err == nil {
 		t.Fatal("missing UUID")
 	}
 }

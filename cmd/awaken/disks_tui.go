@@ -19,15 +19,15 @@ type diskScreen struct {
 	report                       diskReport
 	filter, notice               string
 	index, offset, width, height int
-	loading                      bool
+	loading, probe               bool
 }
 type diskResult struct {
 	report diskReport
 	err    error
 }
 
-func interactiveDisks(ctx context.Context, r diskReport, selected string, out io.Writer) error {
-	return runScreen(ctx, &diskScreen{ctx: ctx, report: r, filter: selected, width: 80, height: 24}, out)
+func interactiveDisks(ctx context.Context, r diskReport, selected string, probe bool, out io.Writer) error {
+	return runScreen(ctx, &diskScreen{ctx: ctx, report: r, filter: selected, probe: probe, width: 80, height: 24}, out)
 }
 func (s *diskScreen) Init() tea.Cmd { return nil }
 func (s *diskScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -67,7 +67,7 @@ func (s *diskScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !s.loading {
 				s.loading = true
 				s.notice = "Reading storage again..."
-				return s, func() tea.Msg { r, err := scanDisks(s.ctx, s.filter); return diskResult{r, err} }
+				return s, func() tea.Msg { r, err := scanDisks(s.ctx, s.filter, s.probe); return diskResult{r, err} }
 			}
 		}
 	}
@@ -114,7 +114,11 @@ func (s *diskScreen) View() tea.View {
 		}
 		lines = append(lines, clip(line))
 	}
-	lines = append(lines, "", clip("Cached signatures may be missing or stale."), clip(mint.Render("j/k disk   PgUp/PgDn scroll   r refresh   q close")))
+	hint := "Cached signatures may be missing or stale."
+	if s.probe {
+		hint = "Read-only samples cannot prove a disk is empty."
+	}
+	lines = append(lines, "", clip(hint), clip(mint.Render("j/k disk   PgUp/PgDn scroll   r refresh   q close")))
 	v := tea.NewView(strings.Join(lines[:min(len(lines), max(1, s.height))], "\n"))
 	v.AltScreen = true
 	return v

@@ -135,7 +135,7 @@ def storage(info, large=False):
 		raise ValueError("use /dev/vda as the physical volume for Maize")
 	if outer and outer == fs_uuid:
 		raise ValueError("use distinct LUKS and filesystem UUIDs")
-	setup = ["device=/dev/vda", "mkdir -p /dev/disk/by-uuid"]
+	setup = ["device=/dev/vda"]
 	if encrypted:
 		uid = f"--uuid {outer} " if outer else ""
 		setup += [
@@ -143,8 +143,6 @@ def storage(info, large=False):
 			f"printf %s {TEST_KEY} | cryptsetup open --key-file - /dev/vda outer",
 			"device=/dev/mapper/outer",
 		]
-		if outer:
-			setup.append(f'ln -s /dev/vda /dev/disk/by-uuid/{outer}')
 	if lv:
 		if not re.fullmatch(r"[a-zA-Z0-9_+][a-zA-Z0-9_+.-]{0,126}/[a-zA-Z0-9_+][a-zA-Z0-9_+.-]{0,126}", lv):
 			raise ValueError("invalid volume name")
@@ -157,8 +155,6 @@ def storage(info, large=False):
 		]
 	if lv or encrypted:
 		setup.append('dd if=/dev/vdd of="$device" bs=1M')
-	if fs_uuid:
-		setup.append(f'ln -s "$device" /dev/disk/by-uuid/{fs_uuid}')
 	setup.append(f'mount -t {fs} "$device" /mnt')
 	if subvol:
 		if "/" in subvol:
@@ -190,14 +186,18 @@ def check_mapped_root(tree, info):
 	else:
 		wrong["storage"] = "plain"
 	(tree / "mismatch.json").write_text(json.dumps(wrong))
-	return """{ [ ! -d /mnt/lost+found ] || rmdir /mnt/lost+found; } &&
-	awaken disks --disk /dev/vda --json >/disks.json &&
+	expected = "crypto_LUKS" if info.get("encrypted") else "LVM2_member"
+	return f"""{{ [ ! -d /mnt/lost+found ] || rmdir /mnt/lost+found; }} &&
+	test ! -e /dev/disk/by-uuid &&
+	awaken disks --disk /dev/vda --probe --json >/disks.json &&
+	grep -Fq '"formats":["{expected}"]' /disks.json &&
 	! awaken guide --disk /dev/vda --profile /storage.json --save /blocked.json --json >/blocked.out &&
 	grep -q '"blocked":true' /blocked.out && test ! -e /blocked.json &&
 	echo DISK-REJECT-PASS &&
 	! awaken guide --profile /mismatch.json --target /mnt --json >/mismatch.out &&
 	grep -q storage_layers /mismatch.out &&
-	awaken guide --profile /storage.json --target /mnt --json &&
+	{{ awaken guide --profile /storage.json --target /mnt --json >/run/stack.json || {{ cat /run/stack.json; return 1; }}; }} &&
+	grep -q '"filesystem_uuid":"' /run/stack.json &&
 	echo GUIDE-STACK-PASS"""
 
 
@@ -535,10 +535,11 @@ def image_install(args, tree, disks, boot_id, esp_id):
 		cmd += " --authorized-key /login.pub"
 	if args.allow_root_key:
 		cmd += " --allow-root-key"
-	return f"""ln -s /dev/vdb /dev/disk/by-uuid/{boot_id} &&
-	ln -s /dev/vdc /dev/disk/by-uuid/{esp_id} &&
+	return f"""test ! -e /dev/disk/by-uuid &&
 	{cmd} &&
 	{cmd} --apply &&
+	grep -q '^UUID={boot_id} /boot ext4 ' /mnt/etc/fstab &&
+	grep -q '^UUID={esp_id} /boot/efi vfat ' /mnt/etc/fstab &&
 	test ! -e /mnt/etc/local.d/awaken.start &&
 	test ! -e /mnt/etc/machine-id &&
 	chroot /mnt /usr/bin/tar --numeric-owner --acls --xattrs -cpf - . > {output} &&
@@ -820,7 +821,7 @@ def main():
 		run("mke2fs", "-q", "-t", "ext4", "-U", boot_id, boot)
 		run("mkfs.fat", "-F", "32", "-i", serial, esp)
 		shutil.copytree(args.bundle, tree / "bundle")
-		checks = []
+		checks = [b"UNMOUNTED-REJECT-PASS"]
 		if mapped:
 			setup += " &&\n\t" + check_mapped_root(tree, info)
 			checks.extend([b"DISK-REJECT-PASS", b"GUIDE-STACK-PASS"])
@@ -873,6 +874,12 @@ install_guest() {
 	$bb mount -t sysfs sysfs /sys &&
 	$bb --install -s /bin &&
 	$bb mount -t tmpfs tmpfs /run &&
+	test ! -e /dev/disk/by-uuid &&
+	! awaken guide --disk /dev/vdb --hostname guest --user tester --json --save /run/refused.json >/run/review &&
+	grep -q '"blocked":true' /run/review &&
+	grep -Fq '"formats":["ext"]' /run/review &&
+	test ! -e /run/refused.json &&
+	echo UNMOUNTED-REJECT-PASS &&
 	STORAGE_SETUP &&
 	POPULATE_ROOT &&
 	$bb mount /dev/vdb /mnt/boot &&

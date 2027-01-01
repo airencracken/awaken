@@ -77,7 +77,8 @@ Add `--kernel-config FILE` to check an existing kernel configuration.
 ```sh
 bin/awaken disks
 bin/awaken-tui disks --tui
-bin/awaken disks --disk /dev/nvme0n1 --json
+bin/awaken disks --disk /dev/nvme0n1 --probe --json
+bin/awaken-tui disks --disk /dev/nvme0n1 --probe --tui
 ```
 
 Follow the disk through its partitions, LUKS mappings, and logical volumes
@@ -86,18 +87,23 @@ disks, PgUp/PgDn to scroll, r to rescan after hotplug, and q to leave.
 The JSON report (`awaken.disks/v1`) includes byte sizes, partition starts,
 parent and child device numbers, and reasons for blocking a whole-disk plan.
 
-For a new disk, use its exact path from the list in place of `--disk-size`,
-for example `bin/awaken guide --disk /dev/vdb`. Awaken reads the capacity
-from sysfs. Detected partitions, mappings, signatures, mounts, active swap,
-zero capacity, or read-only media stop the plan before saving a profile.
-For an existing installation disk use `--disk-size` for a hypothetical
-layout. Use `--target` to check an empty root you already prepared.
+By default, `disks` reads kernel metadata and optional cached udev types.
+Add `--probe` with one whole disk to read up to 68 KiB at the start and
+4 KiB at the end of that disk and each direct partition. This needs read
+access to the devices. It skips mapped volumes. JSON `samples` entries
+use major:minor keys and omit UUIDs. The probe recognizes GPT, MBR,
+LUKS, LVM2, swap, XFS, Btrfs, FAT, and the shared ext2/3/4 signature.
 
-**An unrecognized filesystem may still contain valuable data.** The scan
-reads kernel metadata and optional cached udev types. It never opens a
-block device. Signatures may be stale or absent, especially on rescue
-media. Only mounts visible to the current process can be reported. Verify
-the physical device, its contents, and your backups independently.
+For a new disk, run `bin/awaken guide --disk /dev/vdb` using its exact
+path. Partitions, mappings, signatures, mounts, active swap, zero capacity,
+or read-only media stop the plan. Otherwise the guide samples the disk
+read-only and refuses to save a profile if it finds any nonzero data or
+cannot complete the read. Use `--disk-size` for a hypothetical layout or
+`--target` to check an empty root you already prepared.
+
+**Zero samples can miss existing data.** Cached types can be stale. Only
+mounts visible to the current process can be reported. Verify the physical
+device, its contents, and your backups independently.
 
 ### Plan an encrypted laptop
 
@@ -187,7 +193,10 @@ After verifying and extracting a trusted amd64 OpenRC stage3, mount
 the separate ext4 boot partition at `/boot` and the FAT EFI partition at
 `/boot/efi` under the new root. Use a staged GRUB UEFI bundle matching
 the root device, encryption, LVM, and subvolume. Run from trusted live
-media with `/proc` and `/dev/disk/by-uuid` available.
+media with procfs, sysfs, and readable block nodes in `/dev`. Awaken reads
+the selected devices directly to verify IDs and generate fstab. No udev
+database or UUID links are required for these checks. Unlock encrypted
+devices and activate logical volumes before mounting them.
 
 For a laptop with a local console, preview the changes first.
 

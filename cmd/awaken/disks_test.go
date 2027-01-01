@@ -87,3 +87,51 @@ func TestDiskGuideRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectiveProbe(t *testing.T) {
+	var out, diag bytes.Buffer
+	if disks(t.Context(), []string{"--probe"}, &out, &diag) != 2 {
+		t.Fatal("allowed untargeted raw reads")
+	}
+	r, err := reviewDisks(testDisks(), "/dev/nvme0n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var visited []string
+	err = probeDisk(&r, func(id string, prior *storage.Block) (storage.ProbeResult, error) {
+		visited = append(visited, id)
+		if prior == nil || prior.Device != id {
+			t.Fatal(prior)
+		}
+		return storage.ProbeResult{Nonzero: true, Signatures: []storage.Signature{{Type: "xfs", UUID: "private"}}}, nil
+	})
+	if err != nil || strings.Join(visited, ",") != "259:0,259:1" {
+		t.Fatal(visited, err)
+	}
+	data, err := json.Marshal(r)
+	if err != nil || bytes.Contains(data, []byte("private")) || !bytes.Contains(data, []byte("samples")) || !strings.Contains(r.text(), "[probe: xfs]") {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestUnrecognizedDiskData(t *testing.T) {
+	for _, nonzero := range []bool{false, true} {
+		r, err := reviewDisks(testDisks(), "/dev/vdb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = probeDisk(&r, func(string, *storage.Block) (storage.ProbeResult, error) {
+			return storage.ProbeResult{Nonzero: nonzero}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if (len(r.Disks[0].Blockers) > 0) != nonzero || strings.Contains(r.text(), "unrecognized data") != nonzero {
+			t.Fatal(r.text())
+		}
+		if err = probeDisk(&r, func(string, *storage.Block) (storage.ProbeResult, error) {
+			return storage.ProbeResult{}, os.ErrPermission
+		}); err == nil {
+			t.Fatal("ignored unreadable device")
+		}
+	}
+}

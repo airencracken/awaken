@@ -24,43 +24,93 @@ func blockID(name string) (string, error) {
 	return fmt.Sprintf("%d:%d", unix.Major(st.Rdev), unix.Minor(st.Rdev)), nil
 }
 
+func deviceIdentity(dev, kind string) (string, error) {
+	p, err := storage.ProbeDevice(dev, nil)
+	if err != nil {
+		return "", fmt.Errorf("inspect %s: %w", dev, err)
+	}
+	return p.Identity(kind)
+}
+
+func mountedDevice(m plan.Mount, lookup func(string) (string, error)) (string, error) {
+	actual, err := lookup(m.Source)
+	if err != nil {
+		return "", fmt.Errorf("cannot identify the mounted device %q: %w", m.Source, err)
+	}
+	// Btrfs assigns a synthetic device number to its mounted subvolume.
+	if m.Filesystem != "btrfs" && actual != m.Device {
+		return "", errors.New("mount source changed. Recheck the device")
+	}
+	return actual, nil
+}
+
 func verifyRoot(m plan.Mount, b manifest) error {
 	if m.Root != "/"+b.Subvol {
 		return fmt.Errorf("mounted filesystem root %q differs from selected subvolume %q", m.Root, b.Subvol)
 	}
-	actual, err := blockID(m.Source)
+	actual, err := mountedDevice(m, blockID)
 	if err != nil {
 		return err
 	}
-	device := b.Device
-	if id, ok := strings.CutPrefix(device, "UUID="); ok && uuid.MatchString(id) {
-		device = filepath.Join("/dev/disk/by-uuid", strings.ToLower(id))
-	} else if !devicePath.MatchString(device) {
-		return errors.New("invalid root device in bundle")
+	if b.LV != "" && (!lvName.MatchString(b.LV) || !volumeMatches("/sys/dev/block", actual, b.LV, blockID)) {
+		return errors.New("mounted root does not match the selected logical volume")
 	}
-	want, err := blockID(device)
-	if err != nil {
-		return fmt.Errorf("cannot resolve staged root device: %w", err)
-	}
-	if b.LV != "" {
-		if !lvName.MatchString(b.LV) {
-			return errors.New("invalid VG/LV")
-		}
-		lv, err := blockID(filepath.Join("/dev", b.LV))
-		if err != nil || lv != actual {
-			return errors.New("mounted root does not match the selected logical volume")
-		}
-	}
-	if b.Initramfs != "maize" && b.Encrypted {
-		if actual != want || !uuid.MatchString(b.LUKSUUID) {
-			return errors.New("check the root and LUKS UUIDs")
-		}
-		want, err = blockID(filepath.Join("/dev/disk/by-uuid", strings.ToLower(b.LUKSUUID)))
+	if id, ok := strings.CutPrefix(b.Device, "UUID="); ok && uuid.MatchString(id) {
+		stack, err := traceRoot("/sys/dev/block", actual, b.LV != "", b.Encrypted)
 		if err != nil {
 			return err
 		}
+		return verifyIdentities(stack, m.Filesystem, id, b, deviceIdentity)
+	}
+	if !devicePath.MatchString(b.Device) || b.Initramfs != "maize" {
+		return errors.New("invalid root device in bundle")
+	}
+	want, err := blockID(b.Device)
+	if err != nil {
+		return fmt.Errorf("cannot resolve staged root device: %w", err)
 	}
 	return verifyLayers("/sys/dev/block", actual, want, b)
+}
+
+func verifyIdentities(stack RootStack, fs, id string, b manifest, read func(string, string) (string, error)) error {
+	if !b.Encrypted || b.Initramfs != "maize" {
+		got, err := read(stack.Root, fs)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(got, id) {
+			return errors.New("filesystem UUID does not match the mounted root")
+		}
+	}
+	want := stack.Root
+	if b.Encrypted {
+		want = stack.Backing
+		expected := b.LUKSUUID
+		if b.Initramfs == "maize" {
+			expected = id
+		}
+		got, err := read(want, "crypto_LUKS")
+		if err != nil {
+			return err
+		}
+		if !uuid.MatchString(expected) || !strings.EqualFold(got, expected) {
+			return errors.New("LUKS header differs from the selected UUID")
+		}
+	}
+	return checkLayers(stack, want, b)
+}
+
+func volumeMatches(sys, actual, lv string, lookup func(string) (string, error)) bool {
+	id, err := lookup("/dev/" + lv)
+	if err == nil {
+		return id == actual
+	}
+	if !os.IsNotExist(err) {
+		return false
+	}
+	// devtmpfs exposes dm-N even when no userspace VG/LV links exist.
+	name, err := os.ReadFile(filepath.Join(sys, actual, "dm/name"))
+	return err == nil && strings.TrimSpace(string(name)) == strings.ReplaceAll(strings.ReplaceAll(lv, "-", "--"), "/", "-")
 }
 
 // Verify the single-device layout the selected image can activate. Finding a
@@ -70,6 +120,11 @@ func verifyLayers(sys, actual, want string, b manifest) error {
 	if err != nil {
 		return err
 	}
+	return checkLayers(stack, want, b)
+}
+
+func checkLayers(stack RootStack, want string, b manifest) error {
+	actual := stack.Root
 	if b.Encrypted {
 		expected := b.LUKSUUID
 		if b.Initramfs == "maize" {
@@ -108,20 +163,23 @@ func InspectRoot(m plan.Mount, c plan.Choices) (RootStack, error) {
 	if err != nil {
 		return RootStack{}, err
 	}
-	if ids, err := deviceUUIDs(); err == nil && uuid.MatchString(ids[s.Root]) {
-		s.FilesystemUUID = ids[s.Root]
+	// An unprivileged preview may leave UUID placeholders. A conflicting
+	// header or an I/O error must stop the guide even if the mount exists.
+	id, err := deviceIdentity(s.Root, m.Filesystem)
+	if errors.Is(err, os.ErrPermission) {
+		return s, nil
 	}
+	if err != nil {
+		return RootStack{}, fmt.Errorf("identify the root filesystem: %w", err)
+	}
+	s.FilesystemUUID = id
 	return s, nil
 }
 
 func inspectRoot(sys string, m plan.Mount, c plan.Choices, lookup func(string) (string, error)) (RootStack, error) {
-	actual, err := lookup(m.Source)
+	actual, err := mountedDevice(m, lookup)
 	if err != nil {
-		return RootStack{}, fmt.Errorf("cannot identify the mounted root device: %w", err)
-	}
-	// Btrfs assigns a synthetic device number to its mounted subvolume.
-	if m.Filesystem != "btrfs" && actual != m.Device {
-		return RootStack{}, errors.New("mount source changed. Recheck the root device")
+		return RootStack{}, err
 	}
 	s, err := traceRoot(sys, actual, c.HasLVM(), c.Encrypted())
 	if err != nil {
@@ -131,8 +189,7 @@ func inspectRoot(sys string, m plan.Mount, c plan.Choices, lookup func(string) (
 		return RootStack{}, errors.New("expected an open LUKS2 container with a readable UUID")
 	}
 	if lv := c.Volume(); lv != "" {
-		id, err := lookup("/dev/" + lv)
-		if err != nil || id != actual {
+		if !volumeMatches(sys, actual, lv, lookup) {
 			return RootStack{}, fmt.Errorf("mount /dev/%s as the root or correct the planned VG/LV", lv)
 		}
 	}

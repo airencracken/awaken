@@ -14,6 +14,7 @@ import (
 
 	"github.com/airencracken/awaken/internal/plan"
 	"github.com/airencracken/awaken/internal/stage"
+	"github.com/airencracken/gentooling/storage"
 )
 
 const guideUsage = `awaken guide [--save NEW_FILE] [--tui]
@@ -26,7 +27,7 @@ awaken guide --batch --hostname NAME --user LOGIN [--save NEW_FILE] [--json]
 
 Optional storage estimate for an empty disk, without probing any drives
   --disk-size 512GB [--root-size auto|128GiB]   custom root size needs LVM
-  --disk /dev/NAME instead of --disk-size uses live capacity. Run awaken disks first.
+  --disk /dev/NAME instead of --disk-size checks live capacity and samples the disk read-only. Run awaken disks first.
   Disk and root sizes are estimates for this run. --save retains the LV name.
 
 Optional checks for any plan
@@ -141,9 +142,14 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		if w.disk != "" || dest.Target != "" {
 			return fail(errors.New("choose one of --disk, --disk-size, or --target"))
 		}
-		d, err := scanDisks(ctx, *disk)
+		d, err := scanDisks(ctx, *disk, false)
 		if err != nil {
 			return fail(err)
+		}
+		if len(d.Disks[0].Blockers) == 0 {
+			if err = probeDisk(&d, storage.ProbeDevice); err != nil {
+				return fail(fmt.Errorf("%w. Use --disk-size for a hypothetical plan", err))
+			}
 		}
 		review = &d
 		if len(d.Disks[0].Blockers) > 0 {

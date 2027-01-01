@@ -2,6 +2,7 @@
 package stage
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -100,5 +101,62 @@ func TestGuideChecksActiveStorage(t *testing.T) {
 	put(t, sys+"/253:0/dm/uuid", "CRYPT-LUKS1-eb8809511bad412c8da350e549ee5ca2-open")
 	if _, err := inspectRoot(sys, m, c, lookup); err == nil {
 		t.Fatal("expected LUKS2")
+	}
+}
+
+func TestVolumeWithoutAliases(t *testing.T) {
+	sys := t.TempDir()
+	put(t, sys+"/253:1/dm/name", "vg--test-lv--root\n")
+	missing := func(string) (string, error) { return "", os.ErrNotExist }
+	if !volumeMatches(sys, "253:1", "vg-test/lv-root", missing) || volumeMatches(sys, "253:1", "vg/test-lv-root", missing) {
+		t.Fatal("did not compare escaped LVM names")
+	}
+	if volumeMatches(sys, "253:1", "vg-test/lv-root", func(string) (string, error) { return "253:0", nil }) {
+		t.Fatal("overrode mismatched alias")
+	}
+}
+
+func TestMountedIDs(t *testing.T) {
+	const fs = "6d880951-1bad-412c-8da3-50e549ee5ca1"
+	const outer = "eb880951-1bad-412c-8da3-50e549ee5ca2"
+	stack := RootStack{Root: "253:1", Backing: "252:3", LUKSUUID: outer}
+	for _, gen := range []string{"maize", "dracut", "genkernel"} {
+		id := fs
+		b := manifest{Initramfs: gen, Encrypted: true, LUKSUUID: outer}
+		if gen == "maize" {
+			id = outer
+			b.LUKSUUID = ""
+		}
+		b.Device = "UUID=" + id
+		for _, bad := range []string{"", "mapping", "header", "unreadable", "inner"} {
+			if gen == "maize" && bad == "inner" {
+				continue
+			}
+			s := stack
+			if bad == "mapping" {
+				s.LUKSUUID = fs
+			}
+			read := func(dev, kind string) (string, error) {
+				switch {
+				case bad == "unreadable":
+					return "", os.ErrPermission
+				case dev == "253:1" && kind == "xfs" && gen != "maize":
+					if bad == "inner" {
+						return outer, nil
+					}
+					return fs, nil
+				case dev == "252:3" && kind == "crypto_LUKS":
+					if bad == "header" {
+						return fs, nil
+					}
+					return strings.ToUpper(outer), nil
+				}
+				t.Fatal(dev, kind)
+				return "", nil
+			}
+			if err := verifyIdentities(s, "xfs", id, b, read); (err == nil) != (bad == "") {
+				t.Fatal(gen, bad, err)
+			}
+		}
 	}
 }

@@ -15,10 +15,12 @@ import (
 	"github.com/airencracken/gentooling/storage"
 )
 
-const diskUsage = `awaken disks [--disk /dev/NAME] [--json | --tui]
+const diskUsage = `awaken disks [--disk /dev/NAME [--probe]] [--json | --tui]
 
 Review whole disks, partitions, active mappings, mountpoints and swap.
-No block devices are opened. Cached signatures can be missing or stale.
+By default only metadata is read. Cached signatures can be missing or stale.
+--probe reads the selected disk and its partitions read-only, up to 72 KiB
+each. Empty samples cannot rule out existing data.
 Use guide --disk /dev/NAME for a capacity estimate on an unused disk.
 `
 
@@ -27,10 +29,16 @@ type diskReport struct {
 	Disks    []diskView `json:"disks"`
 	Warnings []string   `json:"warnings"`
 }
+type diskSample struct {
+	Nonzero bool     `json:"nonzero"`
+	Formats []string `json:"formats"`
+}
+
 type diskView struct {
-	Path     string          `json:"path"`
-	Layers   []storage.Layer `json:"layers"`
-	Blockers []string        `json:"blockers"`
+	Samples  map[string]diskSample `json:"samples,omitempty"`
+	Path     string                `json:"path"`
+	Layers   []storage.Layer       `json:"layers"`
+	Blockers []string              `json:"blockers"`
 }
 
 func reviewDisks(inv storage.Inventory, selected string) (diskReport, error) {
@@ -70,12 +78,47 @@ func reviewDisks(inv storage.Inventory, selected string) (diskReport, error) {
 	return r, nil
 }
 
-func scanDisks(ctx context.Context, selected string) (diskReport, error) {
+func probeDisk(r *diskReport, read func(string, *storage.Block) (storage.ProbeResult, error)) error {
+	if len(r.Disks) != 1 || len(r.Disks[0].Layers) == 0 {
+		return errors.New("select one whole disk to probe")
+	}
+	v := &r.Disks[0]
+	v.Samples = map[string]diskSample{}
+	for i, layer := range v.Layers {
+		if i != 0 && (layer.Depth != 1 || layer.Kind != "partition") {
+			continue
+		}
+		p, err := read(layer.Device, &layer.Block)
+		if err != nil {
+			return fmt.Errorf("cannot probe /dev/%s: %w", safe(layer.Name), err)
+		}
+		s := diskSample{Nonzero: p.Nonzero, Formats: []string{}}
+		for _, sig := range p.Signatures {
+			s.Formats = append(s.Formats, sig.Type)
+		}
+		v.Samples[layer.Device] = s
+		if p.Nonzero || len(s.Formats) > 0 {
+			v.Blockers = append(v.Blockers, "Found data on /dev/"+safe(layer.Name)+". Preserve this device.")
+		}
+	}
+	return nil
+}
+
+func scanDisks(ctx context.Context, selected string, probe bool) (diskReport, error) {
 	inv, err := storage.Live(ctx)
 	if err != nil {
 		return diskReport{}, err
 	}
-	return reviewDisks(inv, selected)
+	r, err := reviewDisks(inv, selected)
+	if err == nil && probe {
+		if selected == "" {
+			return diskReport{}, errors.New("--probe needs --disk /dev/NAME")
+		}
+		if err = probeDisk(&r, storage.ProbeDevice); err != nil {
+			return diskReport{}, err
+		}
+	}
+	return r, err
 }
 
 // Device labels and mount paths can originate on removable media.
@@ -120,6 +163,16 @@ func (v diskView) text() string {
 		if b.Signature != "" {
 			s.WriteString("  " + safe(b.Signature))
 		}
+		if sample, ok := v.Samples[b.Device]; ok {
+			label := strings.Join(sample.Formats, ", ")
+			if label == "" {
+				label = "zero samples, contents unverified"
+				if sample.Nonzero {
+					label = "unrecognized data"
+				}
+			}
+			s.WriteString("  [probe: " + safe(label) + "]")
+		}
 		if b.Swap {
 			s.WriteString("  active swap")
 		}
@@ -159,6 +212,7 @@ func disks(ctx context.Context, args []string, out, diag io.Writer) int {
 	f.SetOutput(diag)
 	f.Usage = func() { fmt.Fprint(diag, diskUsage) }
 	selected := f.String("disk", "", "whole device")
+	probe := f.Bool("probe", false, "read selected storage signatures")
 	js := f.Bool("json", false, "JSON inventory")
 	ui := f.Bool("tui", false, "interactive review")
 	if err := f.Parse(args); err != nil {
@@ -167,11 +221,11 @@ func disks(ctx context.Context, args []string, out, diag io.Writer) int {
 		}
 		return 2
 	}
-	if f.NArg() != 0 || *js && *ui {
+	if f.NArg() != 0 || *probe && *selected == "" || *js && *ui {
 		f.Usage()
 		return 2
 	}
-	r, err := scanDisks(ctx, *selected)
+	r, err := scanDisks(ctx, *selected, *probe)
 	if err != nil {
 		if *js {
 			_ = json.NewEncoder(out).Encode(map[string]string{"schema": "awaken.disks-error/v1", "error": err.Error()})
@@ -179,7 +233,7 @@ func disks(ctx context.Context, args []string, out, diag io.Writer) int {
 	} else if *js {
 		err = json.NewEncoder(out).Encode(r)
 	} else if *ui {
-		err = interactiveDisks(ctx, r, *selected, out)
+		err = interactiveDisks(ctx, r, *selected, *probe, out)
 	} else {
 		_, err = io.WriteString(out, r.text())
 	}

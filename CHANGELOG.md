@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Identify storage directly on rescue media with `awaken disks --disk
+  /dev/NAME --probe`. Whole-disk planning stops on unrecognized data
+  or a failed read. Verify mounted volumes and generate fstab without
+  relying on udev UUID links.
+
 - Inspect partitions, active encryption, logical volumes, mounts, and swap
   with `awaken disks`, `--json`, or `--tui`. Use `guide --disk /dev/NAME`
   for a read-only capacity estimate. Existing storage blocks the plan.
