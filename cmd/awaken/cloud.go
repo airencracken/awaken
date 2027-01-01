@@ -16,8 +16,8 @@ import (
 const cloudHelp = `awaken cloud seed --instance-id ID --hostname NAME --authorized-key FILE
   --output NEW.img [--apply] [--json | --tui]
 
-Preview a NoCloud seed for an Awaken template. Apply uses mkfs.fat and
-mcopy to create an 8 MiB CIDATA disk. Attach read-only as /dev/vdb on
+Preview a NoCloud seed for an Awaken template. Apply creates an 8 MiB
+FAT16 CIDATA disk directly. Attach read-only as /dev/vdb on
 first boot. The image policy controls root access and disk expansion.
 `
 

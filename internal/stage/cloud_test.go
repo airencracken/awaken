@@ -2,12 +2,16 @@
 package stage
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/airencracken/gentooling/storage"
 )
 
 const seedKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh"
@@ -197,5 +201,36 @@ func TestBtrfsGrowthRequiresSingleDevice(t *testing.T) {
 		if err := checkBtrfs(dir); (err != nil) != (extra != "") {
 			t.Fatal(extra, err)
 		}
+	}
+}
+
+func TestSeedDeviceLabel(t *testing.T) {
+	for _, label := range []string{"CIDATA", "OTHER"} {
+		b, err := storage.FATSeed(label, 1, map[string][]byte{"user-data": nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkSeedVolume(bytes.NewReader(b), int64(len(b))); (err == nil) != (label == "CIDATA") {
+			t.Fatal(label, err)
+		}
+		if err := checkSeedVolume(bytes.NewReader(b[:512]), int64(len(b))); err == nil {
+			t.Fatal("accepted only a boot sector")
+		}
+	}
+}
+
+func TestSeedCancellation(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	seed, err := parseSeed(metadata{"id", "server", []string{seedKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = seed.Write(ctx, filepath.Join(dir, "image")); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if list, err := os.ReadDir(dir); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
 	}
 }

@@ -42,15 +42,22 @@ func TestInterviewProfile(t *testing.T) {
 	if r.Machine != p || r.Blocked || len(r.Steps) < 6 || !slices.Contains(r.Boot.Tools.Guided, path) || !slices.Contains(r.Boot.Tools.Stage, "@/root") {
 		t.Fatal(r)
 	}
+	foundDisks := false
 	for _, step := range r.Steps {
 		if !strings.HasPrefix(step.Handbook, handbook) {
 			t.Fatal(step)
 		}
 		for _, cmd := range step.Commands {
+			if slices.Equal(cmd, []string{"awaken", "disks"}) {
+				foundDisks = true
+			}
 			if slices.Contains(cmd, "--apply") {
 				t.Fatal(cmd)
 			}
 		}
+	}
+	if !foundDisks {
+		t.Fatal("missing native disk review")
 	}
 	edited := askGuide(t, 0, "merlin\n\n\next4\n\nbinary\n\n\nyes\n", "--profile", path, "--edit")
 	if !strings.Contains(edited, "--hostname merlin") || strings.Contains(edited, "--profile") || strings.Contains(edited, "@/root") {

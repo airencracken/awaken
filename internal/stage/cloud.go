@@ -4,16 +4,17 @@ package stage
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strings"
 
+	"github.com/airencracken/gentooling/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -58,7 +59,24 @@ func NewSeed(id, host, path string) (Seed, error) {
 }
 
 func (s Seed) Write(ctx context.Context, out string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	out, err := filepath.Abs(out)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(metadata{s.ID, s.Host, []string{s.key}})
+	if err != nil {
+		return err
+	}
+	var nonce [4]byte
+	for nonce == [4]byte{} {
+		if _, err = rand.Read(nonce[:]); err != nil {
+			return err
+		}
+	}
+	img, err := storage.FATSeed("CIDATA", binary.LittleEndian.Uint32(nonce[:]), map[string][]byte{"meta-data": data, "user-data": nil})
 	if err != nil {
 		return err
 	}
@@ -68,24 +86,10 @@ func (s Seed) Write(ctx context.Context, out string) error {
 	}
 	defer os.RemoveAll(dir)
 	image := filepath.Join(dir, "seed.img")
-	meta := filepath.Join(dir, "meta-data")
-	user := filepath.Join(dir, "user-data")
-	data, err := json.Marshal(metadata{s.ID, s.Host, []string{s.key}})
-	if err != nil {
+	if err = atomicFile(image, img, 0600); err != nil {
 		return err
 	}
-	if err = os.WriteFile(meta, data, 0600); err != nil {
-		return err
-	}
-	if err = os.WriteFile(user, nil, 0600); err != nil {
-		return err
-	}
-	for _, argv := range [][]string{{"mkfs.fat", "-C", "-n", "CIDATA", image, "8192"}, {"mcopy", "-i", image, meta, user, "::/"}} {
-		if msg, e := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput(); e != nil {
-			return fmt.Errorf("%s: %w %q", argv[0], e, msg)
-		}
-	}
-	if err = os.Chmod(image, 0600); err != nil {
+	if err = ctx.Err(); err != nil {
 		return err
 	}
 	return unix.Renameat2(unix.AT_FDCWD, image, unix.AT_FDCWD, out, unix.RENAME_NOREPLACE)
@@ -134,21 +138,56 @@ func readSeed(dir string) (Seed, error) {
 	return parseSeed(m)
 }
 
+func checkSeedVolume(r io.ReaderAt, size int64) error {
+	label, err := storage.FATLabel(r, size)
+	if err != nil {
+		return fmt.Errorf("read CIDATA label: %w", err)
+	}
+	if label != "CIDATA" {
+		return errors.New("expected CIDATA on /dev/vdb")
+	}
+	return nil
+}
+
 func bootSeed(ctx context.Context) (Seed, error) {
 	const dev = "/dev/vdb"
 	if err := expectValue("/sys/block/vdb/ro", "1"); err != nil {
 		return Seed{}, fmt.Errorf("attach a read-only CIDATA disk as %s: %w", dev, err)
 	}
-	label, err := exec.CommandContext(ctx, "/usr/bin/blkid", "-p", "-s", "LABEL", "-o", "value", dev).Output()
-	if err != nil || strings.TrimSpace(string(label)) != "CIDATA" {
-		return Seed{}, errors.New("expected CIDATA on /dev/vdb")
+	if err := ctx.Err(); err != nil {
+		return Seed{}, err
+	}
+	f, err := os.OpenFile(dev, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+	if err != nil {
+		return Seed{}, err
+	}
+	defer f.Close()
+	// Check the opened device and mount that same descriptor even if the
+	// node is replaced between reading its label and mounting the volume.
+	var st unix.Stat_t
+	if err = unix.Fstat(int(f.Fd()), &st); err != nil {
+		return Seed{}, err
+	}
+	id := fmt.Sprintf("%d:%d", unix.Major(st.Rdev), unix.Minor(st.Rdev))
+	if st.Mode&unix.S_IFMT != unix.S_IFBLK || expectValue("/sys/block/vdb/dev", id) != nil {
+		return Seed{}, errors.New("expected the kernel vdb block device")
+	}
+	if ro, e := unix.IoctlGetInt(int(f.Fd()), unix.BLKROGET); e != nil || ro != 1 {
+		return Seed{}, errors.New("expected a read-only seed device")
+	}
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return Seed{}, err
+	}
+	if err = checkSeedVolume(f, size); err != nil {
+		return Seed{}, err
 	}
 	dir, err := os.MkdirTemp("/run", "awaken-")
 	if err != nil {
 		return Seed{}, err
 	}
 	defer os.Remove(dir)
-	if err = unix.Mount(dev, dir, "vfat", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+	if err = unix.Mount(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), dir, "vfat", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
 		return Seed{}, err
 	}
 	s, err := readSeed(dir)

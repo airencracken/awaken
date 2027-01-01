@@ -306,7 +306,7 @@ func (r *guideReport) buildSteps(file, target string) {
 	live := step("Start on live media", "Networking",
 		"Check firmware mode, the system clock, and network access. Keep rescue media and a verified backup available.",
 		"If Maize is installed, use kernel watch to check for unbound devices on the live machine.")
-	live.Commands = [][]string{{"ip", "-brief", "address"}, {"lsblk", "-o", "NAME,SIZE,MODEL,FSTYPE,MOUNTPOINTS"}, {"awaken", "kernel", "watch", "--once", "--unbound"}}
+	live.Commands = [][]string{{"ip", "-brief", "address"}, {"awaken", "disks"}, {"awaken", "kernel", "watch", "--once", "--unbound"}}
 	storage := step("Prepare storage", "Disks", "Identify the intended disk by model and size. Partition and format manually. Never assume the first disk is the target.", strings.Join(b.Layers, " -> "))
 	r.prepareStorage(storage)
 	if p.Subvol != "" {

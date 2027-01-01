@@ -57,18 +57,19 @@ func TestCloudSeedCLI(t *testing.T) {
 	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
 		t.Fatal("overwrote destination", err)
 	}
+	original := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	args[len(args)-1] = filepath.Join(dir, "new disk.img")
+	if err := json.Unmarshal([]byte(call(0, "--json", "--apply")), &report); err != nil || !report.Applied {
+		t.Fatal(report, err)
+	}
+	if fi, err := os.Stat(report.Output); err != nil || fi.Mode().Perm() != 0600 || fi.Size() != 8<<20 {
+		t.Fatal(fi, err)
+	}
+	t.Setenv("PATH", original)
 	t.Run("FAT round trip", func(t *testing.T) {
-		for _, tool := range []string{"mkfs.fat", "mcopy"} {
-			if _, err := exec.LookPath(tool); err != nil {
-				t.Skipf("%s is required for the CIDATA test", tool)
-			}
-		}
-		args[len(args)-1] = filepath.Join(dir, "new disk.img")
-		if err := json.Unmarshal([]byte(call(0, "--json", "--apply")), &report); err != nil || !report.Applied {
-			t.Fatal(report, err)
-		}
-		if fi, err := os.Stat(report.Output); err != nil || fi.Mode().Perm() != 0600 || fi.Size() != 8<<20 {
-			t.Fatal(fi, err)
+		if _, err := exec.LookPath("mcopy"); err != nil {
+			t.Skip("mcopy required for independent interoperability check")
 		}
 		for _, name := range []string{"meta-data", "user-data"} {
 			b, err := exec.Command("mcopy", "-i", report.Output, "::/"+name, "-").Output()

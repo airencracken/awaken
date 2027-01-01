@@ -603,7 +603,8 @@ BusyBox stage extraction does not preserve all extended attributes.
 ### Deploy a template with a separate login disk
 
 Use `--nocloud` to give each copy of a machine its own hostname and SSH
-key. Install mtools and dosfstools on the builder. The example also opts
+key. Awaken creates the seed itself. The image builder still uses
+`mkfs.fat` for the EFI system partition. The example also opts
 into first-boot growth. Omit `--grow-root` for a fixed 4 GiB root.
 
 ```sh
@@ -658,11 +659,17 @@ bin/awaken cloud seed --instance-id vm-002 --hostname merlin \
 ```
 
 Awaken supports a narrow [NoCloud seed format](https://docs.cloud-init.io/en/latest/reference/datasources/nocloud.html).
-An 8 MiB FAT disk labelled `CIDATA` carries JSON `meta-data` with
+An 8 MiB FAT16 disk labelled `CIDATA` carries JSON `meta-data` with
 `instance-id`, `local-hostname`, and a one-element `public-keys` array.
 Use a plain Ed25519 public key and empty `user-data`. The guest rejects
 unknown metadata fields and nonempty user, vendor, or network data.
 It runs no supplied scripts and does not contact a metadata server.
+
+Seed creation needs only Awaken and the public key. First boot requires
+kernel VFAT support, procfs, sysfs, and the read-only block device. Awaken
+checks the directory label before mounting and refuses conflicting labels.
+Older FAT12 seeds created by Awaken still work. Only attach trusted media.
+Anyone who supplies the first accepted seed can choose the login key.
 
 If SSH stays down, check the serial console for `awaken-cloud` errors.
 Correct the device or seed and reboot. After setup begins, retry with
@@ -673,7 +680,8 @@ and fingerprint in `/var/lib/awaken-cloud/instance.json`.
 Growth requires the builder's three-partition GPT layout with a plain
 root on `/dev/vda3` and a disk up to 16 TiB. The service checks the mounted
 devices, filesystem, root UUID, resize tool, and partition layout before
-using sfdisk and partx. It never shrinks a partition.
+using sfdisk and partx. Growth retains an independent `blkid` check.
+It never shrinks a partition.
 
 | Root | Stage the bundle with | Resize tool in the guest |
 | --- | --- | --- |
@@ -690,7 +698,7 @@ When growth is enabled, supplied tools stay in the image under
 ### Rehearse a deployment locally
 
 Use the template above with the matching login and filesystem. Install
-OpenSSH client tools, mtools, dosfstools, and `qemu-img`. Use only trusted
+OpenSSH client tools, QEMU, and `qemu-img`. Use only trusted
 images and firmware.
 The test verifies the disk against the adjacent `SHA512SUMS`, creates
 temporary keys and 6 GiB overlays, and forwards SSH on loopback only.
@@ -704,8 +712,9 @@ Choose `gentoo.qcow2` to test that export. Match `--subvol` to the bundle.
 Omit `--grow-root` to expect a fixed 4 GiB partition. Add `--kvm` for
 acceleration or `--json` for machine-readable results.
 
-The first guest must keep SSH disabled without a seed. A second guest
-must accept its own key and reject the other key across three boots
+Two guests must keep SSH disabled, one without a seed and one with a
+conflicting FAT label. A third guest must accept its own key and reject
+the other key across three boots
 with the original, replaced, and detached seed. The final guest must
 accept the other key and generate a different SSH host key. The test
 checks the mounted filesystem, subvolume, partition size, and usable

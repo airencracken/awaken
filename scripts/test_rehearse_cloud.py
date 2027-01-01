@@ -16,6 +16,14 @@ builder = runpy.run_path(str(Path(__file__).with_name("rehearse-kernel.py")))
 
 
 class Deployment(unittest.TestCase):
+	def test_conflicting_label(self):
+		original = bytes(43) + b"CIDATA     FAT16   " + bytes(512) + b"CIDATA     "
+		damaged = cloud["conflicting_label"](original)
+		self.assertEqual(damaged[43:54], b"WRONG      ")
+		self.assertEqual(damaged[54:], original[54:])
+		with self.assertRaises(ValueError):
+			cloud["conflicting_label"](damaged)
+
 	def test_loopback_only(self):
 		port = cloud["forwarded_port"]
 		line = "  TCP[HOST_FORWARD]   9   127.0.0.1 46427   10.0.2.15  22    0    0\r\n"

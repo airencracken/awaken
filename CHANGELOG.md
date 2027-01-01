@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Create NoCloud login disks with the static Awaken binary. First boot
+  checks the read-only device and FAT labels directly. The cloud rehearsal
+  now verifies that conflicting labels keep SSH disabled.
+- Use `awaken disks` for the install guide's initial storage review.
+
 - Identify storage directly on rescue media with `awaken disks --disk
   /dev/NAME --probe`. Whole-disk planning stops on unrecognized data
   or a failed read. Verify mounted volumes and generate fstab without

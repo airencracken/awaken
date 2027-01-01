@@ -147,9 +147,9 @@ func fresh(root *os.Root, s Settings, fs string) error {
 		files = append(files, "etc/init.d/dhcpcd")
 	}
 	if s.NoCloud {
-		files = append(files, "etc/conf.d/sshd", "usr/bin/blkid")
+		files = append(files, "etc/conf.d/sshd")
 		if s.GrowRoot {
-			files = append(files, "usr/bin/sfdisk", "usr/bin/partx")
+			files = append(files, "usr/bin/sfdisk", "usr/bin/partx", "usr/bin/blkid")
 			if _, _, err := resizeCommand(root, fs); err != nil {
 				return err
 			}

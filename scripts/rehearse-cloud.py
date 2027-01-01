@@ -118,7 +118,9 @@ def boot(args, disk, seed, key, denied):
 				if key is None:
 					log = serial.read_bytes()
 					if b"awaken first boot" not in log or b"Starting sshd" in log:
-						raise RuntimeError("missing seed did not block SSH at startup")
+						raise RuntimeError("absent or invalid seed did not block SSH at startup")
+					if seed and b"conflicting FAT labels" not in log:
+						raise RuntimeError("failed before checking the damaged seed label")
 					probe = ssh(port, args.user, denied, known, "true")
 					if probe.returncode != 255 or known.exists() or vm.poll() is not None:
 						raise RuntimeError("expected a running guest with SSH unavailable")
@@ -153,6 +155,13 @@ def host_key(disk):
 	return fields[2]
 
 
+def conflicting_label(data):
+	"""Change only the FAT16 boot label. Keep the directory and login key intact."""
+	if data[43:54] != b"CIDATA     " or data[54:62] != b"FAT16   ":
+		raise ValueError("expected an Awaken FAT16 seed")
+	return data[:43] + b"WRONG      " + data[54:]
+
+
 def rehearse(args, d):
 	fmt = template(args.disk)
 	def run(*cmd):
@@ -169,11 +178,14 @@ def rehearse(args, d):
 		run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
 		run(args.awaken.absolute(), "cloud", "seed", "--instance-id", "vm-"+key.name, "--hostname", key.name,
 			"--authorized-key", key.with_suffix(".pub"), "--output", seed, "--apply")
+	damaged = d / "conflicting.img"
+	damaged.write_bytes(conflicting_label(seeds[0].read_bytes()))
 	disk = overlay("first")
 	clone = overlay("second")
 	results = []
 	for name, volume, seed, key, denied in [
 		("Missing seed", overlay("empty"), None, None, keys[0]),
+		("Conflicting label", overlay("damaged"), damaged, None, keys[0]),
 		("Initial login", disk, seeds[0], keys[0], keys[1]),
 		("Replacement seed", disk, seeds[1], keys[0], keys[1]),
 		("Detached seed", disk, None, keys[0], keys[1]),

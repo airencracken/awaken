@@ -58,7 +58,7 @@ func (r guideReport) prepareStorage(s *guideStep) {
 	if c.Encrypted() {
 		s.Advice = append(s.Advice, "Use LUKS2 on the data partition only. Test the passphrase from rescue media and keep a protected header backup off this disk.",
 			"Open the container first. Work inside the unlocked mapping, never on the outer partition.")
-		s.Commands = append(s.Commands, []string{"lsblk", "-o", "NAME,TYPE,FSTYPE,UUID,MOUNTPOINTS"})
+		s.Advice = append(s.Advice, "After mounting the root, rerun the guide with --target to check the active mapping and UUIDs.")
 	}
 	if c.HasLVM() {
 		vg, lv, _ := strings.Cut(c.Volume(), "/")
