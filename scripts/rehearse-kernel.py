@@ -191,6 +191,10 @@ def check_mapped_root(tree, info):
 		wrong["storage"] = "plain"
 	(tree / "mismatch.json").write_text(json.dumps(wrong))
 	return """{ [ ! -d /mnt/lost+found ] || rmdir /mnt/lost+found; } &&
+	awaken disks --disk /dev/vda --json >/disks.json &&
+	! awaken guide --disk /dev/vda --profile /storage.json --save /blocked.json --json >/blocked.out &&
+	grep -q '"blocked":true' /blocked.out && test ! -e /blocked.json &&
+	echo DISK-REJECT-PASS &&
 	! awaken guide --profile /mismatch.json --target /mnt --json >/mismatch.out &&
 	grep -q storage_layers /mismatch.out &&
 	awaken guide --profile /storage.json --target /mnt --json &&
@@ -819,7 +823,7 @@ def main():
 		checks = []
 		if mapped:
 			setup += " &&\n\t" + check_mapped_root(tree, info)
-			checks.append(b"GUIDE-STACK-PASS")
+			checks.extend([b"DISK-REJECT-PASS", b"GUIDE-STACK-PASS"])
 		if args.package:
 			checks.append(b"PROVISION-PASS")
 		if args.stage3:

@@ -26,6 +26,7 @@ awaken guide --batch --hostname NAME --user LOGIN [--save NEW_FILE] [--json]
 
 Optional storage estimate for an empty disk, without probing any drives
   --disk-size 512GB [--root-size auto|128GiB]   custom root size needs LVM
+  --disk /dev/NAME instead of --disk-size uses live capacity. Run awaken disks first.
   Disk and root sizes are estimates for this run. --save retains the LV name.
 
 Optional checks for any plan
@@ -52,6 +53,7 @@ type guideReport struct {
 	Destination *plan.Report     `json:"destination,omitempty"`
 	Steps       []guideStep      `json:"steps"`
 	Blocked     bool             `json:"blocked"`
+	Disk        *diskReport      `json:"disk_review,omitempty"`
 	Layout      *plan.Layout     `json:"layout,omitempty"`
 	Stack       *stage.RootStack `json:"mounted_root,omitempty"`
 	Saved       string           `json:"saved,omitempty"`
@@ -74,6 +76,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 	f.StringVar(&dest.Target, "target", "", "empty mount")
 	f.StringVar(&dest.Stage3, "stage3", "", "trusted stage3")
 	f.StringVar(&dest.SHA512, "sha512", "", "stage3 digest")
+	disk := f.String("disk", "", "whole device from awaken disks")
 	f.StringVar(&w.disk, "disk-size", "", "empty disk capacity")
 	f.StringVar(&w.root, "root-size", "auto", "estimated root LV size")
 	f.StringVar(&p.Hostname, "hostname", "", "machine name")
@@ -106,7 +109,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		fmt.Fprintf(diag, "awaken guide: %q\n", err.Error())
 		return 1
 	}
-	for _, name := range []string{*profile, *save, *config, dest.Target, dest.Stage3} {
+	for _, name := range []string{*disk, *profile, *save, *config, dest.Target, dest.Stage3} {
 		if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 			return fail(errors.New("choose printable paths"))
 		}
@@ -133,6 +136,21 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 	if err != nil {
 		return fail(err)
 	}
+	var review *diskReport
+	if *disk != "" {
+		if w.disk != "" || dest.Target != "" {
+			return fail(errors.New("choose one of --disk, --disk-size, or --target"))
+		}
+		d, err := scanDisks(ctx, *disk)
+		if err != nil {
+			return fail(err)
+		}
+		review = &d
+		if len(d.Disks[0].Blockers) > 0 {
+			return blockedDisk(ctx, d, *js, *ui, out, diag)
+		}
+		w.disk = fmt.Sprintf("%dMiB", d.Disks[0].Layers[0].Bytes>>20)
+	}
 	if w.disk != "" {
 		if dest.Target != "" {
 			return fail(errors.New("use --disk-size before preparing a disk, or --target to check the mounted result"))
@@ -141,7 +159,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 			return fail(err)
 		}
 	} else if w.root != "auto" {
-		return fail(errors.New("--root-size needs --disk-size"))
+		return fail(errors.New("--root-size needs --disk-size or --disk"))
 	}
 	if *ui || *edit || *profile == "" && !*batch && !*js {
 		// Reject invalid prefilled values before displaying them in the terminal.
@@ -188,7 +206,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 	if err != nil {
 		return fail(err)
 	}
-	r := guideReport{Schema: "awaken.guide/v1", Machine: *p, Boot: boot, Blocked: boot.Blocked}
+	r := guideReport{Disk: review, Schema: "awaken.guide/v1", Machine: *p, Boot: boot, Blocked: boot.Blocked}
 	if w.disk != "" {
 		layout, err := p.Choices().Layout(w.disk, w.root)
 		if err != nil {
@@ -394,6 +412,9 @@ func (r guideReport) text() string {
 	}
 	if r.Saved != "" {
 		fmt.Fprintf(&b, "Profile saved to %q\n", r.Saved)
+	}
+	if r.Disk != nil {
+		fmt.Fprintln(&b, r.Disk.text())
 	}
 	if r.Destination != nil {
 		fmt.Fprintln(&b, render(*r.Destination, 0))

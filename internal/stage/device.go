@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/airencracken/awaken/internal/plan"
+	"github.com/airencracken/gentooling/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -158,20 +159,12 @@ func traceRoot(sys, actual string, lv, encrypted bool) (RootStack, error) {
 		if err != nil {
 			return s, err
 		}
-		header, ok := strings.CutPrefix(id, "CRYPT-LUKS2-")
-		s.luks2 = ok
-		if !ok {
-			header, ok = strings.CutPrefix(id, "CRYPT-LUKS1-")
-		}
-		if !ok {
+		kind, header := storage.ParseMapping(id)
+		s.luks2 = kind == "luks2"
+		if !s.luks2 && kind != "luks1" {
 			return s, errors.New("expected an open LUKS mapping directly above the selected device. Check the encryption and LVM choices")
 		}
-		if h, _, ok := strings.Cut(header, "-"); ok && len(h) == 32 {
-			value := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
-			if uuid.MatchString(value) {
-				s.LUKSUUID = strings.ToLower(value)
-			}
-		}
+		s.LUKSUUID = header
 		s.Backing, err = singleBacking(sys, s.Backing)
 		if err != nil {
 			return s, err

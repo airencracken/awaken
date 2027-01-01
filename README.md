@@ -72,6 +72,33 @@ Add `--kernel-config FILE` to check an existing kernel configuration.
    `--apply`. Console passwords require a terminal. GRUB BIOS and
    Extlinux need manual setup.
 
+### Inspect disks before choosing one
+
+```sh
+bin/awaken disks
+bin/awaken-tui disks --tui
+bin/awaken disks --disk /dev/nvme0n1 --json
+```
+
+Follow the disk through its partitions, LUKS mappings, and logical volumes
+to see which filesystems and swap devices are in use. Press j/k to switch
+disks, PgUp/PgDn to scroll, r to rescan after hotplug, and q to leave.
+The JSON report (`awaken.disks/v1`) includes byte sizes, partition starts,
+parent and child device numbers, and reasons for blocking a whole-disk plan.
+
+For a new disk, use its exact path from the list in place of `--disk-size`,
+for example `bin/awaken guide --disk /dev/vdb`. Awaken reads the capacity
+from sysfs. Detected partitions, mappings, signatures, mounts, active swap,
+zero capacity, or read-only media stop the plan before saving a profile.
+For an existing installation disk use `--disk-size` for a hypothetical
+layout. Use `--target` to check an empty root you already prepared.
+
+**An unrecognized filesystem may still contain valuable data.** The scan
+reads kernel metadata and optional cached udev types. It never opens a
+block device. Signatures may be stale or absent, especially on rescue
+media. Only mounts visible to the current process can be reported. Verify
+the physical device, its contents, and your backups independently.
+
 ### Plan an encrypted laptop
 
 Try a layout before picking a real disk. The example assumes an empty
@@ -776,6 +803,18 @@ mounted `--root`, Maize skips the host's hardware and running settings.
 Keep your working kernel until you have tested the new one.
 
 ## Check a target
+
+When testing the two development branches before the pinned Gentooling
+commit is available upstream, use a temporary Go workspace. With the
+matching `awaken` and `gentooling` checkouts in a fresh parent directory,
+run these commands from that parent. The replacement keeps Go from
+trying to fetch the unpublished revision.
+
+```sh
+go work init ./awaken
+go work edit -replace=github.com/airencracken/gentooling=./gentooling
+make -C awaken build tui
+```
 
 Build on Linux with Go 1.26 or newer and Make. The default build is a
 static CLI. The optional terminal interface uses Bubble Tea.

@@ -38,6 +38,7 @@ class Storage(unittest.TestCase):
 				self.assertEqual(match.get("lv", ""), lv)
 				self.assertNotEqual(match, wrong)
 				self.assertLess(cmd.index("storage_layers"), cmd.index("GUIDE-STACK-PASS"))
+				self.assertLess(cmd.index("test ! -e /blocked.json"), cmd.index("DISK-REJECT-PASS"))
 
 	def test_distinct_layers(self):
 		info = dict(mode="custom", filesystem="ext4", encrypted=True, logical_volume="vg-test/lv-root")

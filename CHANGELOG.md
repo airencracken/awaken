@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Inspect partitions, active encryption, logical volumes, mounts, and swap
+  with `awaken disks`, `--json`, or `--tui`. Use `guide --disk /dev/NAME`
+  for a read-only capacity estimate. Existing storage blocks the plan.
+- Use Gentooling for disk discovery and parsing active LUKS mapping IDs.
+
 - Estimate a GPT layout in `awaken guide --disk-size 512GB`. Choose the
   root LV name and size, see remaining VG space, and check active LUKS2
   and LVM layers before stage3 extraction.

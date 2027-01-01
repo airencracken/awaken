@@ -21,6 +21,7 @@ const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
   awaken guide [--disk-size 512GB] [--profile FILE] [--save FILE] [--json | --tui]
+  awaken disks [--disk /dev/NAME] [--json | --tui]
   awaken install --help
   awaken cloud seed --help
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]
@@ -55,6 +56,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	}
 	if args[0] == "cloud" {
 		return cloud(ctx, args[1:], out, stderr)
+	}
+	if args[0] == "disks" {
+		return disks(ctx, args[1:], out, stderr)
 	}
 	if args[0] == "guide" {
 		return guide(ctx, args[1:], os.Stdin, out, stderr)

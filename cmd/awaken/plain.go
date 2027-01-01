@@ -23,6 +23,10 @@ func reviewAction(context.Context, string, bool, io.Writer) (bool, error) {
 	return false, errors.New("build with make tui for interactive review")
 }
 
+func interactiveDisks(context.Context, diskReport, string, io.Writer) error {
+	return errors.New("use awaken disks without --tui or build with make tui")
+}
+
 func interactiveGuide(context.Context, *interview, io.Writer) (bool, error) {
 	return false, errors.New("use awaken guide without --tui or build with make tui")
 }
