@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preview storage from a guide profile with `awaken provision`. Create a
+  new raw image with ext4, XFS, or Btrfs, optional LUKS2 and linear LVM,
+  and verify it in a second read-only QEMU guest.
+
 - Draft a partition table in the terminal or with repeatable CLI edits.
   Undo changes, replay a JSON preview, or create a new verified raw image.
   The SeaBIOS rehearsals now boot disks partitioned by Awaken.

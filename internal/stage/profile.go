@@ -40,6 +40,13 @@ func (p Profile) Choices() plan.Choices {
 	return plan.Choices{Storage: p.Storage, LV: p.LV, FS: p.FS, Loader: p.Loader, Table: p.Table, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
 }
 
+func ValidateSubvolume(filesystem, name string) error {
+	if name != "" && (len(name) > 4096 || filesystem != "btrfs" || !subvolume.MatchString(name) || filepath.Clean("/"+name) != "/"+name) {
+		return errors.New("choose a relative Btrfs subvolume without . or .. components")
+	}
+	return nil
+}
+
 func (p Profile) NeedsKey() bool { return p.Login == "ssh" || p.Login == "console-ssh" }
 
 func (p Profile) Validate() error {
@@ -52,8 +59,8 @@ func (p Profile) Validate() error {
 	if p.Initramfs == "" {
 		return errors.New("specify an initramfs strategy")
 	}
-	if p.Subvol != "" && (len(p.Subvol) > 4096 || p.FS != "btrfs" || !subvolume.MatchString(p.Subvol) || filepath.Clean("/"+p.Subvol) != "/"+p.Subvol) {
-		return errors.New("choose a relative Btrfs subvolume without . or .. components")
+	if err := ValidateSubvolume(p.FS, p.Subvol); err != nil {
+		return err
 	}
 	key := ""
 	if p.NeedsKey() {

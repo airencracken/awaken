@@ -171,6 +171,74 @@ publishing. **The image contains only partition metadata.** No boot code,
 filesystem, encryption, or volume group is created. Edits can invalidate a
 template's boot requirements. The editor never resizes existing data.
 
+### Provision a new storage image
+
+Use `awaken provision` to rehearse storage before touching a real disk.
+It prepares an empty root and boot filesystems. Installing a stage3,
+kernel, and bootloader is a separate step. This image cannot boot yet.
+
+```sh
+bin/awaken provision --disk-size 16GiB --storage luks-lvm \
+  --lv kestrel/root --root-size 8GiB --fs xfs
+bin/awaken-tui provision --tui --disk-size 16GiB --profile ./kestrel.json
+bin/awaken provision --disk-size 8GiB --table mbr --loader grub-bios \
+  --storage plain --fs btrfs --subvol @/root --json
+```
+
+Preview works without root, QEMU, or a passphrase. With `--profile`, use
+the machine profile saved by `awaken guide`. Supply sizes separately.
+The profile controls storage, filesystem, subvolume, and boot layout.
+The same `--edit` operations as `partition` are available, but only the
+end of the final data partition may differ from the template. For example,
+`--edit resize:3:10GiB` leaves room at the end of a 16 GiB UEFI disk.
+Use `--root-size` to leave free space inside a volume group.
+
+To create an image, run on a Linux amd64 host with a trusted directory
+that supports sparse files and hard links. This example uses an encrypted
+linear LV with an XFS filesystem.
+
+```sh
+bin/awaken provision --disk-size 16GiB --storage luks-lvm \
+  --lv kestrel/root --root-size 8GiB --fs xfs \
+  --kernel ./linux --busybox ./busybox --cryptsetup ./cryptsetup --lvm ./lvm \
+  --output ./kestrel.raw --kvm --apply
+```
+
+- Use trusted QEMU, guest binaries, and firmware. The kernel must have
+  serial console, initramfs, devtmpfs, virtio PCI and block, the partition
+  parser, and the selected filesystem and storage drivers built in.
+  Include ext4 for `/boot` and VFAT for UEFI. Use `--bios` and `--rom-dir`
+  for a custom QEMU firmware installation. Omit `--kvm` for emulation.
+- Put `mke2fs` in PATH, plus `mkfs.fat` for UEFI and `mkfs.xfs` or
+  `mkfs.btrfs` for those root filesystems. Use a full static BusyBox.
+  Prefer static cryptsetup, LVM, and Btrfs tools. Use `--btrfs FILE`
+  for subvolume creation. Awaken bundles linked libraries from standard
+  amd64 directories. Plugins and custom loader paths are outside this check.
+- For LUKS2, enter the new passphrase twice. For automation, use
+  `--key-file FILE` with a private 0400 or 0600 regular file. All 1 to
+  4096 bytes count, including a trailing newline. Keep the key separately.
+  The guest receives it in a sealed in-memory initramfs. The host, QEMU,
+  guest kernel, and bundled tools must all be trusted.
+- The first guest checks disk geometry, creates the requested layers,
+  mounts root, tests a write, and closes the mappings. A fresh guest
+  reopens the image read-only and checks the mounts. Awaken checks the
+  outer signatures and partition table before publishing. No network,
+  host loop devices, or host volume activation is needed.
+- With `--tui --apply`, press **y** to confirm or **q** to cancel.
+  JSON reports use `awaken.provision/v1`. Check `verified` before consuming
+  the output. An existing destination is always refused.
+
+To repeat the storage matrix, run the following with `sfdisk` (including
+`--sector-size` support) and `blkid` available. It runs 12 combinations
+of ext4, XFS, and Btrfs with plain, LVM, LUKS2, and LUKS2 plus LVM storage.
+The cases vary sector size and partition table. Temporary images and
+test keys are discarded.
+
+```sh
+python3 scripts/rehearse-provision.py --awaken bin/awaken --kernel ./linux \
+  --busybox ./busybox --cryptsetup ./cryptsetup --lvm ./lvm --btrfs ./btrfs --kvm
+```
+
 ### Plan an encrypted laptop
 
 Try a layout before picking a real disk. The example assumes an empty

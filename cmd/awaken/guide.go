@@ -313,6 +313,25 @@ func (r *guideReport) buildSteps(file, target string) {
 	live.Commands = [][]string{{"ip", "-brief", "address"}, {"awaken", "disks"}, {"awaken", "kernel", "watch", "--once", "--unbound"}}
 	storage := step("Prepare storage", "Disks", "Identify the intended disk by model and size. Partition and format manually. Never assume the first disk is the target.", strings.Join(b.Layers, " -> "))
 	r.prepareStorage(storage)
+	if l := r.Layout; l != nil && !r.Blocked && r.Destination == nil {
+		preview := []string{"awaken", "provision", "--disk-size", fmt.Sprintf("%dMiB", l.Disk)}
+		if file != "" {
+			preview = append(preview, "--profile", file)
+		} else {
+			preview = append(preview, "--loader", p.Loader, "--table", l.Table, "--storage", p.Storage, "--fs", p.FS)
+			if l.Volume != "" {
+				preview = append(preview, "--lv", l.Volume)
+			}
+			if p.Subvol != "" {
+				preview = append(preview, "--subvol", p.Subvol)
+			}
+		}
+		if l.Volume != "" {
+			preview = append(preview, "--root-size", fmt.Sprintf("%dMiB", l.Root))
+		}
+		storage.Advice = append(storage.Advice, "Optional rehearsal. Preview this storage budget on a new raw image before preparing physical disks.")
+		storage.Commands = append(storage.Commands, preview)
+	}
 	if p.Subvol != "" {
 		storage.Advice = append(storage.Advice, "Mount the Btrfs subvolume "+p.Subvol+" as root.")
 	}
