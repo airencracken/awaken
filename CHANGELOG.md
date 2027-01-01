@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.1.0
 
 - Restore stage3 ACLs and extended attributes with GNU tar in system
   images. Extraction warnings stop publication.

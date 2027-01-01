@@ -15,7 +15,7 @@ import (
 	"github.com/airencracken/awaken/internal/plan"
 )
 
-const version = "0.0.1"
+const version = "0.1.0"
 
 const usage = `Awaken  |  Bring Gentoo to life
 
