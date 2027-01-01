@@ -25,6 +25,20 @@ OUTER = "eb880951-1bad-412c-8da3-50e549ee5ca2"
 
 
 class Storage(unittest.TestCase):
+	def test_check_mapped_root(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			tree = Path(tmp)
+			info = dict(mode="custom", filesystem="ext4", initramfs="dracut", encrypted=True)
+			for lv, expected in (("", "luks"), ("kestrel/root", "luks-lvm"), ("wrong/root", "luks-lvm")):
+				cmd = lab["check_mapped_root"](tree, info | dict(logical_volume=lv))
+				subprocess.run(["sh", "-n"], input=cmd, text=True, check=True)
+				match = json.loads((tree / "storage.json").read_text())
+				wrong = json.loads((tree / "mismatch.json").read_text())
+				self.assertEqual(match["storage"], expected)
+				self.assertEqual(match.get("lv", ""), lv)
+				self.assertNotEqual(match, wrong)
+				self.assertLess(cmd.index("storage_layers"), cmd.index("GUIDE-STACK-PASS"))
+
 	def test_distinct_layers(self):
 		info = dict(mode="custom", filesystem="ext4", encrypted=True, logical_volume="vg-test/lv-root")
 		for generator in ("genkernel", "dracut"):
@@ -66,6 +80,26 @@ class Storage(unittest.TestCase):
 		self.assertIn("mount -t xfs", setup)
 		self.assertIn("uuid="+FS, lab["format_root"]("xfs", uid, "disk"))
 		self.assertNotIn("uuid=", " ".join(lab["format_root"]("xfs", None, "disk")))
+
+	def test_mount_probe_fails_closed(self):
+		script = lab["CHECK_MOUNT"] + """
+findmnt() {
+	case "$5" in
+		UUID) echo "$reported" ;;
+		MAJ:MIN) echo 1:3 ;;
+		*) return 1 ;;
+	esac
+}
+readlink() { echo /sys/mock/null; }
+blkid() { echo expected; }
+check_mount / expected
+"""
+		for reported, success in (("expected", True), ("wrong", False), ("", False)):
+			with self.subTest(reported=reported):
+				r = subprocess.run(["sh"], input=script, text=True, capture_output=True,
+					env=dict(os.environ, reported=reported))
+				self.assertEqual(r.returncode == 0, success, r)
+				self.assertEqual("directly" in r.stdout, reported == "")
 
 	def test_boot_mounts_use_stable_ids(self):
 		for fs in ("xfs", "btrfs", "ext4"):

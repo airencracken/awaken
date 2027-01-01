@@ -65,44 +65,19 @@ func verifyRoot(m plan.Mount, b manifest) error {
 // Verify the single-device layout the selected image can activate. Finding a
 // partition somewhere under the mount does not establish the unlock sequence.
 func verifyLayers(sys, actual, want string, b manifest) error {
-	current := actual
-	if b.LV != "" {
-		id, err := mappingID(sys, current)
-		if err != nil {
-			return err
-		}
-		if !strings.HasPrefix(id, "LVM-") {
-			return errors.New("expected the root filesystem on an active LVM logical volume")
-		}
-		current, err = singleBacking(sys, current)
-		if err != nil {
-			return err
-		}
+	stack, err := traceRoot(sys, actual, b.LV != "", b.Encrypted)
+	if err != nil {
+		return err
 	}
 	if b.Encrypted {
-		id, err := mappingID(sys, current)
-		if err != nil {
-			return err
-		}
-		header, ok := strings.CutPrefix(id, "CRYPT-LUKS2-")
-		if !ok {
-			header, ok = strings.CutPrefix(id, "CRYPT-LUKS1-")
-		}
-		if !ok {
-			return errors.New("expected an open LUKS mapping directly above the selected device. Check the encryption and LVM choices")
-		}
 		expected := b.LUKSUUID
 		if b.Initramfs == "maize" {
 			if value, ok := strings.CutPrefix(b.Device, "UUID="); ok {
 				expected = value
 			}
 		}
-		if expected != "" && !strings.HasPrefix(strings.ToLower(header), strings.ToLower(strings.ReplaceAll(expected, "-", ""))+"-") {
+		if expected != "" && !strings.EqualFold(expected, stack.LUKSUUID) {
 			return errors.New("active LUKS mapping differs from the selected LUKS UUID")
-		}
-		current, err = singleBacking(sys, current)
-		if err != nil {
-			return err
 		}
 	}
 	// External images specify the inner filesystem UUID unless a separate
@@ -111,18 +86,106 @@ func verifyLayers(sys, actual, want string, b manifest) error {
 		if actual != want {
 			return errors.New("filesystem UUID does not match the mounted root")
 		}
-	} else if current != want {
+	} else if stack.Backing != want {
 		return errors.New("bundle device does not match the mounted root stack. Verify the filesystem, LUKS and volume choices")
 	}
-	// A mapped endpoint would require an additional activation step.
-	id, err := mappingID(sys, current)
+	return nil
+}
+
+// RootStack identifies the layers actually mounted on the live system.
+// major:minor values are transient and never stored in a machine profile.
+type RootStack struct {
+	Root           string `json:"root_device"`
+	Backing        string `json:"backing_device"`
+	LUKSUUID       string `json:"luks_uuid,omitempty"`
+	FilesystemUUID string `json:"filesystem_uuid,omitempty"`
+	luks2          bool
+}
+
+func InspectRoot(m plan.Mount, c plan.Choices) (RootStack, error) {
+	s, err := inspectRoot("/sys/dev/block", m, c, blockID)
 	if err != nil {
-		return err
+		return RootStack{}, err
+	}
+	if ids, err := deviceUUIDs(); err == nil && uuid.MatchString(ids[s.Root]) {
+		s.FilesystemUUID = ids[s.Root]
+	}
+	return s, nil
+}
+
+func inspectRoot(sys string, m plan.Mount, c plan.Choices, lookup func(string) (string, error)) (RootStack, error) {
+	actual, err := lookup(m.Source)
+	if err != nil {
+		return RootStack{}, fmt.Errorf("cannot identify the mounted root device: %w", err)
+	}
+	// Btrfs assigns a synthetic device number to its mounted subvolume.
+	if m.Filesystem != "btrfs" && actual != m.Device {
+		return RootStack{}, errors.New("mount source changed. Recheck the root device")
+	}
+	s, err := traceRoot(sys, actual, c.HasLVM(), c.Encrypted())
+	if err != nil {
+		return RootStack{}, err
+	}
+	if c.Encrypted() && (!s.luks2 || s.LUKSUUID == "") {
+		return RootStack{}, errors.New("expected an open LUKS2 container with a readable UUID")
+	}
+	if lv := c.Volume(); lv != "" {
+		id, err := lookup("/dev/" + lv)
+		if err != nil || id != actual {
+			return RootStack{}, fmt.Errorf("mount /dev/%s as the root or correct the planned VG/LV", lv)
+		}
+	}
+	return s, nil
+}
+
+func traceRoot(sys, actual string, lv, encrypted bool) (RootStack, error) {
+	s := RootStack{Root: actual, Backing: actual}
+	if lv {
+		id, err := mappingID(sys, actual)
+		if err != nil {
+			return s, err
+		}
+		if !strings.HasPrefix(id, "LVM-") {
+			return s, errors.New("expected the root filesystem on an active LVM logical volume")
+		}
+		s.Backing, err = singleBacking(sys, actual)
+		if err != nil {
+			return s, err
+		}
+	}
+	if encrypted {
+		id, err := mappingID(sys, s.Backing)
+		if err != nil {
+			return s, err
+		}
+		header, ok := strings.CutPrefix(id, "CRYPT-LUKS2-")
+		s.luks2 = ok
+		if !ok {
+			header, ok = strings.CutPrefix(id, "CRYPT-LUKS1-")
+		}
+		if !ok {
+			return s, errors.New("expected an open LUKS mapping directly above the selected device. Check the encryption and LVM choices")
+		}
+		if h, _, ok := strings.Cut(header, "-"); ok && len(h) == 32 {
+			value := h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+			if uuid.MatchString(value) {
+				s.LUKSUUID = strings.ToLower(value)
+			}
+		}
+		s.Backing, err = singleBacking(sys, s.Backing)
+		if err != nil {
+			return s, err
+		}
+	}
+	// A mapped endpoint would require an additional activation step.
+	id, err := mappingID(sys, s.Backing)
+	if err != nil {
+		return s, err
 	}
 	if strings.HasPrefix(id, "CRYPT-") || strings.HasPrefix(id, "LVM-") {
-		return errors.New("another LUKS or LVM layer is present. Check the selected root stack")
+		return s, errors.New("another LUKS or LVM layer is present. Check the selected root stack")
 	}
-	return nil
+	return s, nil
 }
 
 func mappingID(sys, device string) (string, error) {

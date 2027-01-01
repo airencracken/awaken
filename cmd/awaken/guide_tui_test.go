@@ -70,3 +70,23 @@ func TestGuideScreen(t *testing.T) {
 		t.Fatal("review not accepted")
 	}
 }
+
+func TestLiveCapacity(t *testing.T) {
+	w := interview{disk: "512GB", root: "auto", machine: stage.Profile{Schema: stage.ProfileSchema, Hostname: "laptop", User: "alex", Storage: "luks-lvm", LV: "vg/root", FS: "xfs", Loader: "grub-efi", Kernel: "binary", Initramfs: "reuse", Network: "dhcp", Login: "console", Session: "console"}}
+	s := &guideScreen{interview: &w, width: 92, height: 24}
+	for i, q := range w.questions() {
+		if q.value == &w.root {
+			w.index = i
+		}
+	}
+	s.load()
+	s.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	s.Update(tea.PasteMsg{Content: "128GiB"})
+	if !strings.Contains(s.View().Content, "VG free 346.30 GiB") {
+		t.Fatal(s.View().Content)
+	}
+	s.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if w.root != "128GiB" {
+		t.Fatal(w.root)
+	}
+}

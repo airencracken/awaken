@@ -76,6 +76,7 @@ func TestProfileChecksReviewedBundle(t *testing.T) {
 		func(p *Profile) { p.Subvol = "@" }, func(p *Profile) { p.FS = "ext4" },
 		func(p *Profile) { p.Initramfs = "dracut" }, func(p *Profile) { p.Kernel = "binary" },
 		func(p *Profile) { p.Loader = "extlinux" },
+		func(p *Profile) { p.LV = "kestrel/root" },
 	} {
 		q := p
 		mutate(&q)

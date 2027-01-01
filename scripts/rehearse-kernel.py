@@ -171,6 +171,32 @@ def storage(info, large=False):
 	return fs_uuid, " &&\n\t".join(setup)
 
 
+def check_mapped_root(tree, info):
+	"""Exercise the guide against the live guest stack before writing the root."""
+	lv = info.get("logical_volume")
+	kind = "luks" if info.get("encrypted") else "lvm"
+	if lv and kind == "luks":
+		kind = "luks-lvm"
+	machine = dict(schema="awaken.machine/v1", user="tester", hostname="guest", storage=kind,
+		network="offline", login="console", loader="grub-efi", filesystem=info["filesystem"],
+		kernel=info["mode"], initramfs=info["initramfs"], session="console",
+		subvolume=info.get("subvolume", ""))
+	if lv:
+		machine["lv"] = lv
+	(tree / "storage.json").write_text(json.dumps(machine))
+	wrong = dict(machine)
+	if lv:
+		wrong["lv"] = "wrong/root" if lv != "wrong/root" else "other/root"
+	else:
+		wrong["storage"] = "plain"
+	(tree / "mismatch.json").write_text(json.dumps(wrong))
+	return """{ [ ! -d /mnt/lost+found ] || rmdir /mnt/lost+found; } &&
+	! awaken guide --profile /mismatch.json --target /mnt --json >/mismatch.out &&
+	grep -q storage_layers /mismatch.out &&
+	awaken guide --profile /storage.json --target /mnt --json &&
+	echo GUIDE-STACK-PASS"""
+
+
 def format_root(fs, uid, image):
 	if fs == "ext4":
 		return ["mke2fs", "-q", "-t", fs] + (["-U", uid] if uid else []) + [image]
@@ -335,6 +361,25 @@ WAIT_FOR_IPV4 = """wait_for_ipv4() {
 """
 
 
+# A minimal stage3 can have an active LV without a /dev/mapper alias.
+# If findmnt cannot identify the filesystem, probe the actual mounted
+# device by kernel number. Never second-guess a reported UUID mismatch.
+CHECK_MOUNT = """check_mount() {
+	actual=$(findmnt -nr -M "$1" -o UUID) || return 1
+	if [ -z "$actual" ]; then
+		number=$(findmnt -nr -M "$1" -o MAJ:MIN) || return 1
+		node=$(readlink -f "/sys/dev/block/$number") || return 1
+		device=/dev/${node##*/}
+		echo "Checking $1 on $device ($number) directly"
+		[ -b "$device" ] && [ "$(stat -c '%Hr:%Lr' "$device")" = "$number" ] || return 1
+		actual=$(blkid -p -s UUID -o value "$device") || return 1
+	fi
+	[ "$actual" = "$2" ] && return 0
+	echo "Expected $1 on UUID=$2, found ${actual:-no mounted filesystem with a readable UUID}"
+	return 1
+}"""
+
+
 def stage3_guest(d, args, disks, tree, info, uid, boot_id, esp_id):
 	# Pin a private copy so the bytes checked cannot change before decoding.
 	if not args.stage3.is_file() or args.stage3.stat().st_size > 2 << 30:
@@ -379,11 +424,7 @@ def stage3_guest(d, args, disks, tree, info, uid, boot_id, esp_id):
 exec >/dev/console 2>&1
 echo
 echo "Checking Gentoo userspace in runlevel $RC_RUNLEVEL"
-check_mount() {{
-	actual=$(findmnt -nr -M "$1" -o UUID) && [ "$actual" = "$2" ] && return 0
-	echo "Expected $1 on UUID=$2, found ${{actual:-no mounted filesystem with a readable UUID}}"
-	return 1
-}}
+{CHECK_MOUNT}
 {WAIT_FOR_IPV4 if args.image else ""}if check_mount / {uid} && check_mount /boot {boot_id} && check_mount /boot/efi {esp_id} &&
 	[ -s /boot/awaken-*/linux ] && [ -s /boot/efi/EFI/BOOT/BOOTX64.EFI ] &&
 	echo MOUNTS-PASS &&
@@ -776,6 +817,9 @@ def main():
 		run("mkfs.fat", "-F", "32", "-i", serial, esp)
 		shutil.copytree(args.bundle, tree / "bundle")
 		checks = []
+		if mapped:
+			setup += " &&\n\t" + check_mapped_root(tree, info)
+			checks.append(b"GUIDE-STACK-PASS")
 		if args.package:
 			checks.append(b"PROVISION-PASS")
 		if args.stage3:

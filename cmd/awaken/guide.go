@@ -19,10 +19,14 @@ import (
 const guideUsage = `awaken guide [--save NEW_FILE] [--tui]
 awaken guide --profile FILE [--edit | --json | --tui] [--save NEW_FILE]
 awaken guide --batch --hostname NAME --user LOGIN [--save NEW_FILE] [--json]
-  [--storage luks-lvm|luks|lvm|plain] [--fs xfs|ext4|btrfs] [--subvol PATH]
+  [--storage luks-lvm|luks|lvm|plain] [--lv VG/LV] [--fs xfs|ext4|btrfs] [--subvol PATH]
   [--loader grub-efi|grub-bios|extlinux] [--kernel binary|custom]
   [--initramfs maize|dracut|genkernel] [--network dhcp|offline]
   [--login console|ssh|console-ssh|nocloud] [--session console|x-elogind|x-no-elogind]
+
+Optional storage estimate for an empty disk, without probing any drives
+  --disk-size 512GB [--root-size auto|128GiB]   custom root size needs LVM
+  Disk and root sizes are estimates for this run. --save retains the LV name.
 
 Optional checks for any plan
   --target DIR [--stage3 FILE --sha512 HEX]   before extraction
@@ -42,13 +46,15 @@ type guideStep struct {
 }
 
 type guideReport struct {
-	Schema      string         `json:"schema"`
-	Machine     stage.Profile  `json:"machine"`
-	Boot        plan.FirstBoot `json:"first_boot"`
-	Destination *plan.Report   `json:"destination,omitempty"`
-	Steps       []guideStep    `json:"steps"`
-	Blocked     bool           `json:"blocked"`
-	Saved       string         `json:"saved,omitempty"`
+	Schema      string           `json:"schema"`
+	Machine     stage.Profile    `json:"machine"`
+	Boot        plan.FirstBoot   `json:"first_boot"`
+	Destination *plan.Report     `json:"destination,omitempty"`
+	Steps       []guideStep      `json:"steps"`
+	Blocked     bool             `json:"blocked"`
+	Layout      *plan.Layout     `json:"layout,omitempty"`
+	Stack       *stage.RootStack `json:"mounted_root,omitempty"`
+	Saved       string           `json:"saved,omitempty"`
 }
 
 func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) int {
@@ -68,11 +74,14 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 	f.StringVar(&dest.Target, "target", "", "empty mount")
 	f.StringVar(&dest.Stage3, "stage3", "", "trusted stage3")
 	f.StringVar(&dest.SHA512, "sha512", "", "stage3 digest")
+	f.StringVar(&w.disk, "disk-size", "", "empty disk capacity")
+	f.StringVar(&w.root, "root-size", "auto", "estimated root LV size")
 	f.StringVar(&p.Hostname, "hostname", "", "machine name")
 	f.StringVar(&p.User, "user", "", "wheel login")
 	f.StringVar(&p.Network, "network", "dhcp", "network")
 	f.StringVar(&p.Login, "login", "console", "access")
 	f.StringVar(&p.Storage, "storage", plan.Storage[0], "root storage")
+	f.StringVar(&p.LV, "lv", "", "root volume group and logical volume")
 	f.StringVar(&p.FS, "fs", plan.Filesystems[0], "root filesystem")
 	f.StringVar(&p.Subvol, "subvol", "", "Btrfs subvolume")
 	f.StringVar(&p.Loader, "loader", plan.Loaders[0], "boot loader")
@@ -107,7 +116,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		var conflict string
 		f.Visit(func(opt *flag.Flag) {
 			switch opt.Name {
-			case "hostname", "user", "network", "login", "storage", "fs", "subvol", "loader", "kernel", "initramfs", "session":
+			case "hostname", "user", "network", "login", "storage", "lv", "fs", "subvol", "loader", "kernel", "initramfs", "session":
 				conflict = opt.Name
 			}
 		})
@@ -116,10 +125,23 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		}
 		*p, err = stage.ReadProfile(*profile)
 	} else {
+		if p.LV == "" {
+			p.LV = p.Choices().Volume()
+		}
 		p.Initramfs, err = plan.Initramfs(p.Kernel, p.Initramfs)
 	}
 	if err != nil {
 		return fail(err)
+	}
+	if w.disk != "" {
+		if dest.Target != "" {
+			return fail(errors.New("use --disk-size before preparing a disk, or --target to check the mounted result"))
+		}
+		if _, err = plan.SizeMiB(w.disk); err != nil {
+			return fail(err)
+		}
+	} else if w.root != "auto" {
+		return fail(errors.New("--root-size needs --disk-size"))
 	}
 	if *ui || *edit || *profile == "" && !*batch && !*js {
 		// Reject invalid prefilled values before displaying them in the terminal.
@@ -167,6 +189,13 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		return fail(err)
 	}
 	r := guideReport{Schema: "awaken.guide/v1", Machine: *p, Boot: boot, Blocked: boot.Blocked}
+	if w.disk != "" {
+		layout, err := p.Choices().Layout(w.disk, w.root)
+		if err != nil {
+			return fail(err)
+		}
+		r.Layout = &layout
+	}
 	if dest.Target != "" {
 		d, err := plan.Review(ctx, dest)
 		if err != nil {
@@ -175,6 +204,15 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		if m := d.Target.Mount; m != nil && (m.Filesystem != p.FS || m.Root != "/"+p.Subvol) {
 			d.Blocked = true
 			d.Findings = append(d.Findings, plan.Finding{Code: "machine_root", Severity: "block", Advice: fmt.Sprintf("Mount the planned %s filesystem root %q before extraction.", p.FS, "/"+p.Subvol)})
+		}
+		if !d.Blocked && d.Target.Mount != nil {
+			stack, err := stage.InspectRoot(*d.Target.Mount, p.Choices())
+			if err != nil {
+				d.Blocked = true
+				d.Findings = append(d.Findings, plan.Finding{Code: "storage_layers", Severity: "block", Advice: err.Error()})
+			} else {
+				r.Stack = &stack
+			}
 		}
 		r.Destination = &d
 		r.Blocked = r.Blocked || d.Blocked
@@ -246,15 +284,24 @@ func (r *guideReport) buildSteps(file, target string) {
 		"If Maize is installed, use kernel watch to check for unbound devices on the live machine.")
 	live.Commands = [][]string{{"ip", "-brief", "address"}, {"lsblk", "-o", "NAME,SIZE,MODEL,FSTYPE,MOUNTPOINTS"}, {"awaken", "kernel", "watch", "--once", "--unbound"}}
 	storage := step("Prepare storage", "Disks", "Identify the intended disk by model and size. Partition and format manually. Never assume the first disk is the target.", strings.Join(b.Layers, " -> "))
-	storage.Advice = append(storage.Advice, b.Boot...)
+	r.prepareStorage(storage)
 	if p.Subvol != "" {
 		storage.Advice = append(storage.Advice, "Mount the Btrfs subvolume "+p.Subvol+" as root.")
 	}
 	stageStep := step("Verify the base system", "Stage", "Mount only the empty root at "+target+". Verify the Gentoo signature and use the trusted SHA-512. Extract the amd64 OpenRC stage3 manually only after the checks pass.")
 	if r.Destination == nil || r.Destination.Source == nil {
-		check := []string{"awaken", "plan"}
+		check := []string{"awaken", "guide"}
 		if file != "" {
-			check = []string{"awaken", "guide", "--profile", file}
+			check = append(check, "--profile", file)
+		} else {
+			check = append(check, "--batch", "--hostname", p.Hostname, "--user", p.User, "--storage", p.Storage, "--fs", p.FS,
+				"--loader", p.Loader, "--kernel", p.Kernel, "--initramfs", p.Initramfs, "--network", p.Network, "--login", p.Login, "--session", p.Session)
+			if p.LV != "" {
+				check = append(check, "--lv", p.LV)
+			}
+			if p.Subvol != "" {
+				check = append(check, "--subvol", p.Subvol)
+			}
 		}
 		stageStep.Commands = [][]string{append(check, "--target", target, "--stage3", "STAGE3_FILE", "--sha512", "TRUSTED_DIGEST")}
 	}
@@ -269,8 +316,26 @@ func (r *guideReport) buildSteps(file, target string) {
 		for _, argv := range [][]string{b.Tools.Stage, b.Tools.Install} {
 			// Both kernel commands use flag/value pairs after the subcommand.
 			for i := 3; i+1 < len(argv); i += 2 {
-				if argv[i] == "--binary-root" || argv[i] == "--target" {
+				switch argv[i] {
+				case "--binary-root", "--target":
 					argv[i+1] = target
+				case "--luks-uuid":
+					if r.Stack != nil && r.Stack.LUKSUUID != "" {
+						argv[i+1] = r.Stack.LUKSUUID
+					}
+				case "--device":
+					if r.Stack != nil {
+						switch argv[i+1] {
+						case "UUID=LUKS_UUID":
+							if r.Stack.LUKSUUID != "" {
+								argv[i+1] = "UUID=" + r.Stack.LUKSUUID
+							}
+						case "UUID=FILESYSTEM_UUID":
+							if r.Stack.FilesystemUUID != "" {
+								argv[i+1] = "UUID=" + r.Stack.FilesystemUUID
+							}
+						}
+					}
 				}
 			}
 		}

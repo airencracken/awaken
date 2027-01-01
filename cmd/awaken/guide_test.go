@@ -150,3 +150,55 @@ func TestGuideKernelBlockStopsSave(t *testing.T) {
 		t.Fatal("wrote file for blocked kernel", err)
 	}
 }
+
+func TestGuideStorage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "desktop.json")
+	answers := []string{"kestrel", "alex", "", "", "", "vg/a b", "kestrel/root", "1TiB", "128GiB", "", "", "", "", "yes"}
+	result := askGuide(t, 0, strings.Join(answers, "\n"), "--disk-size", "512GB", "--save", file)
+	for _, part := range []string{"use --lv", "choose a root LV", "VG free 346.30 GiB", "131072 MiB", "/dev/kestrel/root", "--lv kestrel/root", "--luks-uuid LUKS_UUID"} {
+		if !strings.Contains(result, part) {
+			t.Fatal(part, result)
+		}
+	}
+	var r guideReport
+	if err := json.Unmarshal([]byte(askGuide(t, 0, "", "--profile", file, "--disk-size", "1TiB", "--json")), &r); err != nil || r.Machine.LV != "kestrel/root" || r.Layout == nil || r.Layout.Root <= 131072 || !slices.Contains(r.Boot.Tools.Stage, "kestrel/root") {
+		t.Fatal(err, r)
+	}
+	for _, args := range [][]string{{"--root-size", "8GiB"}, {"--disk-size", "32GiB", "--root-size", "32GiB"}, {"--disk-size", "32GiB", "--target", "/mnt"}, {"--lv", "other/root"}} {
+		askGuide(t, 1, "", append([]string{"--profile", file, "--json"}, args...)...)
+	}
+	text := askGuide(t, 0, "", "--batch", "--user", "alex", "--hostname", "kestrel", "--lv", "other/root")
+	if !strings.Contains(text, "awaken guide --batch") || strings.Contains(text, "awaken plan --target") {
+		t.Fatal("unsaved preflight lost storage choices")
+	}
+}
+
+func TestGuideSeparatesHeaderAndFilesystem(t *testing.T) {
+	const outer = "eb880951-1bad-412c-8da3-50e549ee5ca2"
+	const inner = "6d880951-1bad-412c-8da3-50e549ee5ca1"
+	for _, generator := range []string{"maize", "dracut", "genkernel", "reuse"} {
+		kernel := "custom"
+		if generator == "reuse" {
+			kernel = "binary"
+		}
+		var r guideReport
+		text := askGuide(t, 0, "", "--json", "--hostname", "kestrel", "--user", "alex", "--kernel", kernel, "--initramfs", generator, "--lv", "kestrel/root")
+		if err := json.Unmarshal([]byte(text), &r); err != nil {
+			t.Fatal(err)
+		}
+		r.Steps = nil
+		r.Stack = &stage.RootStack{LUKSUUID: outer, FilesystemUUID: inner}
+		r.buildSteps("machine.json", "/mnt")
+		args := r.Boot.Tools.Stage
+		if !slices.Contains(args, "kestrel/root") {
+			t.Fatal(args)
+		}
+		if generator == "maize" {
+			if !slices.Contains(args, "UUID="+outer) || slices.Contains(args, "--luks-uuid") {
+				t.Fatal(args)
+			}
+		} else if !slices.Contains(args, "UUID="+inner) || !slices.Contains(args, outer) {
+			t.Fatal(args)
+		}
+	}
+}

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Estimate a GPT layout in `awaken guide --disk-size 512GB`. Choose the
+  root LV name and size, see remaining VG space, and check active LUKS2
+  and LVM layers before stage3 extraction.
+
 - Plan an amd64 OpenRC installation with `awaken guide`. Use text prompts,
   the optional TUI, or scripted JSON. Follow Handbook links and check the
   empty root and stage3 before extraction.

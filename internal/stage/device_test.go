@@ -4,6 +4,8 @@ package stage
 import (
 	"strings"
 	"testing"
+
+	"github.com/airencracken/awaken/internal/plan"
 )
 
 func TestVerifyLayers(t *testing.T) {
@@ -60,5 +62,43 @@ func TestRejectSameLUKSAndFilesystemUUID(t *testing.T) {
 		if _, err := Preview(o); err == nil || !strings.Contains(err.Error(), "distinct") {
 			t.Fatalf("accepted repeated UUID or failed for unrelated reason: %v", err)
 		}
+	}
+}
+
+func TestGuideChecksActiveStorage(t *testing.T) {
+	sys := t.TempDir()
+	put(t, sys+"/252:3/dev", "252:3")
+	put(t, sys+"/253:0/dm/uuid", "CRYPT-LUKS2-eb8809511bad412c8da350e549ee5ca2-open")
+	put(t, sys+"/253:0/slaves/vda3/dev", "252:3")
+	put(t, sys+"/253:1/dm/uuid", "LVM-id")
+	put(t, sys+"/253:1/slaves/dm-0/dev", "253:0")
+	lookup := func(path string) (string, error) {
+		if path == "/dev/dm-1" || path == "/dev/kestrel/root" {
+			return "253:1", nil
+		}
+		return "253:0", nil
+	}
+	m := plan.Mount{Source: "/dev/dm-1", Device: "253:1", Filesystem: "xfs"}
+	c := plan.Choices{Storage: "luks-lvm", LV: "kestrel/root"}
+	s, err := inspectRoot(sys, m, c, lookup)
+	if err != nil || s.Backing != "252:3" || s.LUKSUUID != "eb880951-1bad-412c-8da3-50e549ee5ca2" {
+		t.Fatal(s, err)
+	}
+	for _, bad := range []plan.Choices{{Storage: "luks-lvm", LV: "other/root"}, {Storage: "plain"}, {Storage: "lvm", LV: c.LV}, {Storage: "luks"}} {
+		if _, err := inspectRoot(sys, m, bad, lookup); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	m.Device = "0:28"
+	if _, err := inspectRoot(sys, m, c, lookup); err == nil {
+		t.Fatal("accepted stale device")
+	}
+	m.Filesystem = "btrfs"
+	if _, err := inspectRoot(sys, m, c, lookup); err != nil {
+		t.Fatal(err)
+	}
+	put(t, sys+"/253:0/dm/uuid", "CRYPT-LUKS1-eb8809511bad412c8da350e549ee5ca2-open")
+	if _, err := inspectRoot(sys, m, c, lookup); err == nil {
+		t.Fatal("expected LUKS2")
 	}
 }

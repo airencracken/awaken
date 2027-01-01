@@ -20,7 +20,7 @@ const version = "0.0.1"
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
-  awaken guide [--profile FILE] [--save FILE] [--json | --tui]
+  awaken guide [--disk-size 512GB] [--profile FILE] [--save FILE] [--json | --tui]
   awaken install --help
   awaken cloud seed --help
   awaken first-boot [--kernel binary|custom] [--help | --json | --tui]

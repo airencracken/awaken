@@ -165,6 +165,11 @@ func (s *guideScreen) View() tea.View {
 		}
 		lines = append(lines, "")
 		lines = append(lines, strings.Split(ansi.Wordwrap(q.help, width, ""), "\n")...)
+		if q.value == &s.root {
+			if l, err := s.machine.Choices().Layout(s.disk, s.input); err == nil {
+				lines = append(lines, "", mint.Render(capacity(l)))
+			}
+		}
 		lines = append(lines, "", dim.Render(handbook+q.chapter))
 		if s.index >= 2 && len(lines)+6 <= s.height {
 			lines = append(lines, "")

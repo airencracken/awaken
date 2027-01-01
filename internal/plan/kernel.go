@@ -84,7 +84,7 @@ func (p *FirstBoot) kernelTools(crypt, lvm bool) {
 			}
 		}
 		if lvm {
-			t.Stage = append(t.Stage, "--lv", "vg0/root")
+			t.Stage = append(t.Stage, "--lv", c.Volume())
 		}
 		t.Install = []string{"awaken", "kernel", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo"}
 		t.Guided = []string{"awaken", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo",

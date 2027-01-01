@@ -23,8 +23,9 @@ type question struct {
 }
 
 type interview struct {
-	machine stage.Profile
-	index   int
+	machine    stage.Profile
+	index      int
+	disk, root string
 }
 
 func (w *interview) questions() []question {
@@ -38,8 +39,14 @@ func (w *interview) questions() []question {
 	if p.FS == "btrfs" {
 		q = append(q, question{"Root subvolume", "Enter a relative path like @/root or leave empty for the filesystem root. Use - to clear.", "Disks", &p.Subvol, nil})
 	}
-	q = append(q, question{"Bootloader", "Choose grub-efi for Awaken installation on UEFI. Legacy BIOS choices produce a plan for manual installation.", "Bootloader", &p.Loader, plan.Loaders},
-		question{"First kernel", "Binary uses Gentoo's kernel and initramfs. Custom builds from sources. You can tune the kernel after a successful boot.", "Kernel", &p.Kernel, plan.Kernels})
+	q = append(q, question{"Bootloader", "Choose grub-efi for Awaken installation on UEFI. Legacy BIOS choices produce a plan for manual installation.", "Bootloader", &p.Loader, plan.Loaders})
+	if p.Choices().HasLVM() {
+		q = append(q, question{"Root logical volume", "Choose VG/LV, for example kestrel/root. Check existing group names with vgs to avoid collisions.", "Disks", &p.LV, nil})
+		if w.disk != "" {
+			q = append(q, question{"Root LV size", "Enter auto to leave about 15% for growth, or a size like 64GiB. This is a one-time estimate for " + w.disk + ".", "Disks", &w.root, nil})
+		}
+	}
+	q = append(q, question{"First kernel", "Binary uses Gentoo's kernel and initramfs. Custom builds from sources. You can tune the kernel after a successful boot.", "Kernel", &p.Kernel, plan.Kernels})
 	if p.Kernel == "custom" {
 		q = append(q, question{"Early userspace", "Maize needs built-in early drivers. Dracut and genkernel use their own image builders.", "Kernel", &p.Initramfs, []string{"maize", "dracut", "genkernel"}})
 	}
@@ -64,11 +71,22 @@ func (w *interview) answer(value string) error {
 			return errors.New("choose a listed number or name")
 		}
 	}
+	if q.value == &w.root {
+		if _, err := p.Choices().Layout(w.disk, value); err != nil {
+			return err
+		}
+	}
 	old := *p
 	if q.value == &p.Subvol && value == "-" {
 		value = ""
 	}
 	*q.value = value
+	if q.value == &p.Storage {
+		p.LV = p.Choices().Volume()
+		if p.LV == "" {
+			w.root = "auto"
+		}
+	}
 	if p.FS != "btrfs" {
 		p.Subvol = ""
 	}
@@ -97,8 +115,12 @@ func (w *interview) summary() string {
 	if p.Subvol != "" {
 		fs += " /" + p.Subvol
 	}
+	storage := p.Storage
+	if p.Choices().HasLVM() {
+		storage += " " + p.Choices().Volume()
+	}
 	return fmt.Sprintf("%s@%s  |  %s  |  %s\n%s  |  %s  |  %s\n%s kernel  |  %s  |  %s after login",
-		p.User, p.Hostname, p.Network, p.Login, p.Storage, fs, p.Loader, p.Kernel, p.Initramfs, p.Session)
+		p.User, p.Hostname, p.Network, p.Login, storage, fs, p.Loader, p.Kernel, p.Initramfs, p.Session)
 }
 
 func (w *interview) prompt(in io.Reader, out io.Writer) (bool, error) {
@@ -112,6 +134,11 @@ func (w *interview) prompt(in io.Reader, out io.Writer) (bool, error) {
 		} else {
 			q := list[w.index]
 			fmt.Fprintf(out, "\n%d. %s\n%s\nHandbook  %s%s\n", w.index+1, q.title, q.help, handbook, q.chapter)
+			if q.value == &w.root {
+				if l, err := w.machine.Choices().Layout(w.disk, w.root); err == nil {
+					fmt.Fprintln(out, capacity(l))
+				}
+			}
 			for i, choice := range q.options {
 				fmt.Fprintf(out, "  %d  %s\n", i+1, choice)
 			}

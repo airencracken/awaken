@@ -95,10 +95,18 @@ func publicKey(b []byte) (string, string, error) {
 var fatID = regexp.MustCompile(`^[a-fA-F0-9]{4}-[a-fA-F0-9]{4}$`)
 
 func mountedFstab(mounts []plan.Mount, subvol string) (string, error) {
+	ids, err := deviceUUIDs()
+	if err != nil {
+		return "", err
+	}
+	return fstab(mounts, subvol, ids, blockID)
+}
+
+func deviceUUIDs() (map[string]string, error) {
 	const dir = "/dev/disk/by-uuid"
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	ids := map[string]string{}
 	for _, e := range entries {
@@ -114,7 +122,7 @@ func mountedFstab(mounts []plan.Mount, subvol string) (string, error) {
 			}
 		}
 	}
-	return fstab(mounts, subvol, ids, blockID)
+	return ids, nil
 }
 
 func fstab(mounts []plan.Mount, subvol string, ids map[string]string, lookup func(string) (string, error)) (string, error) {

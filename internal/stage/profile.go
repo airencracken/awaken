@@ -26,6 +26,7 @@ type Profile struct {
 	Network   string `json:"network"`
 	Login     string `json:"login"`
 	Storage   string `json:"storage"`
+	LV        string `json:"lv,omitempty"`
 	FS        string `json:"filesystem"`
 	Subvol    string `json:"subvolume,omitempty"`
 	Loader    string `json:"loader"`
@@ -35,7 +36,7 @@ type Profile struct {
 }
 
 func (p Profile) Choices() plan.Choices {
-	return plan.Choices{Storage: p.Storage, FS: p.FS, Loader: p.Loader, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
+	return plan.Choices{Storage: p.Storage, LV: p.LV, FS: p.FS, Loader: p.Loader, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
 }
 
 func (p Profile) NeedsKey() bool { return p.Login == "ssh" || p.Login == "console-ssh" }
@@ -84,6 +85,9 @@ func (p Profile) CheckBoot(b Installation) error {
 	if (p.Storage == "luks" || p.Storage == "luks-lvm") != b.Encrypted ||
 		(p.Storage == "lvm" || p.Storage == "luks-lvm") != (b.LV != "") {
 		return fmt.Errorf("the boot bundle does not match profile storage %s", p.Storage)
+	}
+	if p.LV != "" && p.LV != b.LV {
+		return fmt.Errorf("expected root on %s, bundle selects %s", p.LV, b.LV)
 	}
 	if p.Kernel != b.Mode || p.Initramfs != b.Initramfs {
 		return fmt.Errorf("profile needs %s kernel with %s initramfs, bundle has %s with %s", p.Kernel, p.Initramfs, b.Mode, b.Initramfs)

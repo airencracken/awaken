@@ -22,6 +22,7 @@ type Choices struct {
 	WatchLog         string `json:"watch_log,omitempty"`
 	ReferenceModules string `json:"reference_modules,omitempty"`
 	Storage          string `json:"storage"`
+	LV               string `json:"logical_volume,omitempty"`
 	FS               string `json:"filesystem"`
 	Loader           string `json:"loader"`
 	Session          string `json:"session"`
@@ -70,6 +71,9 @@ func (c Choices) Validate() error {
 		if !slices.Contains(option.allowed, option.value) {
 			return fmt.Errorf("--%s expects %s", option.name, strings.Join(option.allowed, " or "))
 		}
+	}
+	if c.LV != "" && (!c.HasLVM() || !volumeName.MatchString(c.LV)) {
+		return fmt.Errorf("use --lv VG/LV with lvm or luks-lvm storage. Start each name with a letter or digit and use letters, digits, '.', '_', '+', or '-'")
 	}
 	_, err := Initramfs(c.Kernel, c.Initramfs)
 	return err
@@ -195,8 +199,8 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 	c.Initramfs, _ = Initramfs(c.Kernel, c.Initramfs) // Validated above.
 	p := FirstBoot{Schema: "awaken.first-boot/v1", ReadOnly: true, Baseline: "amd64 OpenRC stage3", Choices: c,
 		Config: k.path, Layers: []string{"GPT data partition"}, Firmware: preview("sys-kernel/linux-firmware")}
-	crypt := c.Storage == "luks" || c.Storage == "luks-lvm"
-	lvm := c.Storage == "lvm" || c.Storage == "luks-lvm"
+	crypt := c.Encrypted()
+	lvm := c.HasLVM()
 	// A driver for a separate boot partition can load from the real
 	// root. Drivers needed to mount root must be in the early image.
 	const early, late = "check-initramfs", "check-module"
@@ -265,10 +269,11 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		check("CONFIG_CRYPTO_XTS", "XTS for encrypted root", early)
 	}
 	if lvm {
-		p.Layers = append(p.Layers, "LVM PV", "VG vg0", "linear LV root")
+		vg, lv, _ := strings.Cut(c.Volume(), "/")
+		p.Layers = append(p.Layers, "LVM PV", "VG "+vg, "linear LV "+lv)
 		p.Use = append(p.Use, "sys-fs/lvm2 lvm")
 		p.Preview = append(p.Preview, "sys-fs/lvm2[lvm]")
-		p.Checklist = append(p.Checklist, "Check for a conflicting vg0 name. Verify activation of vg0/root and leave room in the VG for growth.")
+		p.Checklist = append(p.Checklist, "Check for a conflicting "+vg+" name. Verify activation of "+c.Volume()+" and leave room in the VG for growth.")
 	}
 	p.Layers = append(p.Layers, c.FS+" /")
 	if c.FS != "ext4" {

@@ -72,6 +72,40 @@ Add `--kernel-config FILE` to check an existing kernel configuration.
    `--apply`. Console passwords require a terminal. GRUB BIOS and
    Extlinux need manual setup.
 
+### Plan an encrypted laptop
+
+Try a layout before picking a real disk. The example assumes an empty
+512 GB disk, a separate EFI partition and ext4 /boot, and one LUKS2
+container. Inside it, the volume group `kestrel` holds the XFS root LV.
+
+```sh
+bin/awaken-tui guide --tui --disk-size 512GB
+# Or preview the same layout without prompts
+bin/awaken guide --batch --hostname kestrel --user alex --storage luks-lvm \
+  --lv kestrel/root --fs xfs --disk-size 512GB --root-size 128GiB \
+  --save ./kestrel.json
+bin/awaken guide --profile ./kestrel.json --disk-size 1TB --json
+```
+
+The guide estimates partition offsets, mapping overhead, root size, and
+free space for snapshots or growth. `auto` aims to leave 15% of the group
+free. The estimate assumes a 4 GiB minimum root and 4 MiB extents. Check
+actual free extents with `vgs`. These sizes apply to the current preview.
+The profile remembers the volume name so you can try other capacities.
+
+After preparing storage manually, unlock LUKS, activate the volume group,
+and mount only the empty root LV. Run the check before extracting anything.
+
+```sh
+bin/awaken guide --profile ./kestrel.json --target /mnt/gentoo
+```
+
+Awaken checks the active layers from the mounted root down to the backing
+device. It checks the LV name and distinguishes the outer LUKS UUID from
+the inner filesystem UUID. The kernel preview uses identifiers it could
+resolve. Review any remaining placeholders. This check cannot establish
+that your passphrase, recovery media, or boot firmware work.
+
 ## Plan a first boot
 
 Start before partitioning. Choose an amd64 OpenRC system that can boot to
