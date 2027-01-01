@@ -131,7 +131,7 @@ func (s *guideScreen) View() tea.View {
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("#99a9ba"))
 	width := max(1, s.width-4)
 	qs := s.questions()
-	top := "AWAKEN    /    Gentoo amd64 OpenRC"
+	top := "AWAKEN    /    Gentoo amd64"
 	lines := []string{amber.Render(top), ""}
 	hint := "Enter next   Left back   Esc cancel"
 	if s.index == len(qs) {

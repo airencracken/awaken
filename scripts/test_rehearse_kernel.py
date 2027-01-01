@@ -390,6 +390,8 @@ esac
 				commands = prepare(tree.parent, args, disks[:3], tree, info, FS, OUTER, "1234-ABCD")
 			check = "awaken guide --profile /machine.json --target /mnt --stage3"
 			self.assertLess(commands.index(check), commands.index("tar -xf"))
+			with self.assertRaisesRegex(ValueError, "requires OpenRC"):
+				read(base | dict(login="ssh", init="systemd"))
 			ssh = read(base | dict(login="ssh"))
 			self.assertFalse(ssh.nocloud)
 			self.assertEqual(ssh.machine["hostname"], "kestrel")

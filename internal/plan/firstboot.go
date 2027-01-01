@@ -15,6 +15,7 @@ import (
 )
 
 type Choices struct {
+	Init             string `json:"init,omitempty"`
 	Initramfs        string `json:"initramfs"`
 	Fragment         string `json:"fragment,omitempty"`
 	Kernel           string `json:"kernel"`
@@ -66,6 +67,12 @@ func (c Choices) TableType() string {
 }
 
 func (c Choices) Validate() error {
+	if c.Init != "" && c.Init != "openrc" && c.Init != "systemd" {
+		return fmt.Errorf("--init expects openrc or systemd")
+	}
+	if c.Init == "systemd" && c.Session != "console" {
+		return fmt.Errorf("choose console for systemd, then plan your desktop with logind after first boot")
+	}
 	for _, path := range []string{c.Tree, c.WatchLog, c.ReferenceModules, c.Fragment} {
 		if strings.IndexFunc(path, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 			return fmt.Errorf("kernel paths must use printable characters")
@@ -132,6 +139,27 @@ func ReadKernelConfig(name string) (KernelConfig, error) {
 	if err != nil {
 		return KernelConfig{}, err
 	}
+	return parseConfig(name, data)
+}
+
+func CheckImageKernel(data []byte, init string) error {
+	k, err := parseConfig("bundle", data)
+	if err != nil {
+		return err
+	}
+	required := []string{"CONFIG_NET", "CONFIG_NETDEVICES", "CONFIG_INET", "CONFIG_PACKET"}
+	if init == "systemd" {
+		required = append(required, "CONFIG_CGROUPS", "CONFIG_INOTIFY_USER", "CONFIG_TMPFS")
+	}
+	for _, symbol := range required {
+		if k.values[symbol] != "y" {
+			return fmt.Errorf("the SSH image needs %s=y in the installed kernel. Check the target network driver too", symbol)
+		}
+	}
+	return nil
+}
+
+func parseConfig(name string, data []byte) (KernelConfig, error) {
 	scan := bufio.NewScanner(bytes.NewReader(data))
 	scan.Buffer(nil, len(data)+1)
 	k := KernelConfig{path: name, values: map[string]string{}}
@@ -209,10 +237,16 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 	if err := c.Validate(); err != nil {
 		return FirstBoot{}, err
 	}
+	if c.Init == "" {
+		c.Init = "openrc"
+	}
 	c.Table = c.TableType()
 	c.Initramfs, _ = Initramfs(c.Kernel, c.Initramfs) // Validated above.
 	p := FirstBoot{Schema: "awaken.first-boot/v1", ReadOnly: true, Baseline: "amd64 OpenRC stage3", Choices: c,
 		Config: k.path, Layers: []string{strings.ToUpper(c.Table) + " data partition"}, Firmware: preview("sys-kernel/linux-firmware")}
+	if c.Init == "systemd" {
+		p.Baseline = "amd64 systemd stage3"
+	}
 	crypt := c.Encrypted()
 	lvm := c.HasLVM()
 	// A driver for a separate boot partition can load from the real
@@ -241,6 +275,11 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 			p.Blocked = true
 		}
 		p.Checks = append(p.Checks, KernelCheck{symbol, value, status, reason})
+	}
+	if c.Init == "systemd" {
+		check("CONFIG_CGROUPS", "systemd service control groups", "")
+		check("CONFIG_INOTIFY_USER", "systemd file monitoring", "")
+		check("CONFIG_TMPFS", "systemd runtime filesystems", "")
 	}
 	check("CONFIG_X86_64", "amd64 kernel", "")
 	check("CONFIG_BLK_DEV_INITRD", "load the initramfs", "")

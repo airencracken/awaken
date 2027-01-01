@@ -483,6 +483,8 @@ def image_profile(args, info):
 	except subprocess.CalledProcessError as error:
 		raise ValueError("awaken guide could not review the machine profile") from error
 	machine = json.loads(report.stdout)["machine"]
+	if machine.get("init", "openrc") != "openrc":
+		raise ValueError("this export harness requires OpenRC. Use awaken provision for systemd images")
 	if machine["login"] not in ("ssh", "nocloud") or machine["network"] != "dhcp":
 		raise ValueError("image profiles require DHCP and ssh or nocloud login")
 	if machine["storage"] != "plain" or machine["loader"] != "grub-efi":

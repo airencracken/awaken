@@ -20,6 +20,7 @@ import (
 const ProfileSchema = "awaken.machine/v1"
 
 type Profile struct {
+	Init      string `json:"init,omitempty"`
 	Schema    string `json:"schema"`
 	Hostname  string `json:"hostname"`
 	User      string `json:"user"`
@@ -37,7 +38,7 @@ type Profile struct {
 }
 
 func (p Profile) Choices() plan.Choices {
-	return plan.Choices{Storage: p.Storage, LV: p.LV, FS: p.FS, Loader: p.Loader, Table: p.Table, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
+	return plan.Choices{Init: p.Init, Storage: p.Storage, LV: p.LV, FS: p.FS, Loader: p.Loader, Table: p.Table, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
 }
 
 func ValidateSubvolume(filesystem, name string) error {
@@ -71,7 +72,7 @@ func (p Profile) Validate() error {
 }
 
 func (p Profile) Settings(key string, allowRoot, grow bool) (Settings, error) {
-	s := Settings{Hostname: p.Hostname, User: p.User, Network: p.Network,
+	s := Settings{Init: p.Init, Hostname: p.Hostname, User: p.User, Network: p.Network,
 		Console: p.Login == "console" || p.Login == "console-ssh",
 		KeyFile: key, NoCloud: p.Login == "nocloud", AllowRoot: allowRoot, GrowRoot: grow}
 	if !s.Console && !p.NeedsKey() && !s.NoCloud {

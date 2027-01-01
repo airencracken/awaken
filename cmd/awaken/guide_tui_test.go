@@ -53,6 +53,7 @@ func TestGuideScreen(t *testing.T) {
 	}
 	key('2')
 	enter()
+	enter()
 	key('2')
 	enter()
 	enter()

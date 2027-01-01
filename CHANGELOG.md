@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Choose OpenRC or systemd in the installation guide and first-boot
+  planner. The systemd path configures networkd, resolved, and SSH
+  for a fresh Gentoo stage3.
+- Build an amd64 GRUB UEFI system image from a guide profile, a pinned
+  stage3, and a staged boot bundle. Add local binary packages with Arise.
+  Rehearse firmware boot and SSH access on disposable QEMU disks.
+
 - Preview storage from a guide profile with `awaken provision`. Create a
   new raw image with ext4, XFS, or Btrfs, optional LUKS2 and linear LVM,
   and verify it in a second read-only QEMU guest.

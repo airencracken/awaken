@@ -53,7 +53,14 @@ func (w *interview) questions() []question {
 	if p.Kernel == "custom" {
 		q = append(q, question{"Early userspace", "Maize needs built-in early drivers. Dracut and genkernel use their own image builders.", "Kernel", &p.Initramfs, []string{"maize", "dracut", "genkernel"}})
 	}
-	q = append(q, question{"Networking", "DHCP enables dhcpcd. Offline leaves networking to you and requires console access.", "Networking", &p.Network, []string{"dhcp", "offline"}})
+	q = append(q, question{"Init system", "Match the stage3 archive. OpenRC uses dhcpcd. systemd uses networkd and resolved.", "System", &p.Init, []string{"openrc", "systemd"}})
+	q = append(q, question{"Networking", "DHCP configures Ethernet. Offline leaves networking to you and requires console access.", "Networking", &p.Network, []string{"dhcp", "offline"}})
+	if p.Init == "systemd" {
+		if p.Network == "dhcp" {
+			q = append(q, question{"Login method", "SSH needs an Ed25519 public key. Console prompts for local passwords.", "Tools", &p.Login, []string{"console", "ssh", "console-ssh"}})
+		}
+		return q
+	}
 	if p.Network == "dhcp" {
 		q = append(q, question{"Login method", "Console prompts for local passwords at install. SSH needs an Ed25519 public key. NoCloud reads a seed disk on first boot. Remote-only users need a separate admin plan.", "Tools", &p.Login, []string{"console", "ssh", "console-ssh", "nocloud"}})
 	}
@@ -63,6 +70,9 @@ func (w *interview) questions() []question {
 func (w *interview) answer(value string) error {
 	p := &w.machine
 	q := w.questions()[w.index]
+	if value == "" && q.value == &p.Init && p.Init == "" {
+		value = "openrc"
+	}
 	if value == "" {
 		value = *q.value
 	}
@@ -99,6 +109,12 @@ func (w *interview) answer(value string) error {
 	if p.Kernel != old.Kernel {
 		p.Initramfs, _ = plan.Initramfs(p.Kernel, "")
 	}
+	if p.Init == "systemd" && q.value == &p.Init {
+		p.Session = "console"
+		if p.Login == "nocloud" {
+			p.Login = "console"
+		}
+	}
 	if p.Network == "offline" {
 		p.Login = "console"
 	}
@@ -126,12 +142,12 @@ func (w *interview) summary() string {
 		storage += " " + p.Choices().Volume()
 	}
 	return fmt.Sprintf("%s@%s  |  %s  |  %s\n%s  |  %s  |  %s\n%s kernel  |  %s  |  %s after login",
-		p.User, p.Hostname, p.Network, p.Login, storage, fs, p.Loader+" / "+p.Choices().TableType(), p.Kernel, p.Initramfs, p.Session)
+		p.User, p.Hostname, p.Init+" / "+p.Network, p.Login, storage, fs, p.Loader+" / "+p.Choices().TableType(), p.Kernel, p.Initramfs, p.Session)
 }
 
 func (w *interview) prompt(in io.Reader, out io.Writer) (bool, error) {
 	sc := bufio.NewScanner(in)
-	fmt.Fprintln(out, "Awaken  |  Gentoo amd64 OpenRC\nEnter accepts a default. Type :back to revisit a choice or :quit to cancel.")
+	fmt.Fprintln(out, "Awaken  |  Gentoo amd64\nEnter accepts a default. Type :back to revisit a choice or :quit to cancel.")
 	for {
 		list := w.questions()
 		review := w.index == len(list)

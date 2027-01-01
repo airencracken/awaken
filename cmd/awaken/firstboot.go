@@ -20,6 +20,7 @@ const bootUsage = `awaken first-boot [--json | --tui]
   --fs xfs | ext4 | btrfs
   --loader grub-efi | grub-bios | extlinux
   --table gpt | mbr   (MBR planning requires a legacy BIOS loader)
+  --init openrc | systemd
   --session console | x-elogind | x-no-elogind
   --kernel binary | custom
   --initramfs maize | dracut | genkernel  (custom only, default maize)
@@ -29,7 +30,7 @@ const bootUsage = `awaken first-boot [--json | --tui]
   --watch-log FILE       protect saved devices during custom driver review
   --fragment FILE        new output path for the custom editor (press w to save)
 
-The first option on each line is the default. Read-only OpenRC planning
+The first option on each line is the default. Read-only planning
 before partitioning. Optional Maize tools inspect this machine on request.
 Live previews run trusted kernel build tools after confirmation in the TUI.
 Only an explicit editor save writes a new fragment. No installation or boot edits.
@@ -51,6 +52,7 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 	fs.StringVar(&c.Table, "table", "gpt", "partition table")
 	fs.StringVar(&c.Loader, "loader", plan.Loaders[0], "bootloader")
 	fs.StringVar(&c.Session, "session", plan.Sessions[0], "session after first login")
+	fs.StringVar(&c.Init, "init", "openrc", "init system")
 	fs.StringVar(&c.Initramfs, "initramfs", "", "custom kernel initramfs generator")
 	fs.StringVar(&c.Kernel, "kernel", plan.Kernels[0], "kernel strategy")
 	fs.StringVar(&c.Tree, "kernel-tree", "", "kernel sources")
@@ -217,7 +219,7 @@ func renderBoot(p plan.FirstBoot, page int) string {
 			}
 			fmt.Fprintln(&b, "  "+command(p.Tools.Stage))
 			fmt.Fprintln(&b, "  Add --apply after review to stage the bundle, then choose one install path.")
-			fmt.Fprintln(&b, "  Fresh OpenRC stage3 with console login and UUID mounts (use --network dhcp for Ethernet)")
+			fmt.Fprintln(&b, "  Fresh "+p.Baseline+" with console login and UUID mounts (use --network dhcp for Ethernet)")
 			fmt.Fprintln(&b, "  "+command(p.Tools.Guided))
 			fmt.Fprintln(&b, "  Boot files only, keeping existing accounts and fstab")
 			fmt.Fprintln(&b, "  "+command(p.Tools.Install))

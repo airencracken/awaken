@@ -36,7 +36,7 @@ const usage = `Awaken  |  Bring Gentoo to life
   awaken plan --target /mnt/gentoo --stage3 FILE --sha512 HEX
   awaken plan --target /mnt/gentoo --stage4 FILE --sha512 HEX
 
-Start with guide for a step-by-step OpenRC installation plan.
+Start with guide for a step-by-step OpenRC or systemd installation plan.
 Check a mounted destination and optionally inspect one installation or backup archive.
 Plans are read-only. Kernel review can export a new fragment with --output.
 Staging and both install commands write only with --apply. Check each command's --help.

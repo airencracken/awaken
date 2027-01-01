@@ -51,7 +51,7 @@ func parseSeed(m metadata) (Seed, error) {
 }
 
 func NewSeed(id, host, path string) (Seed, error) {
-	key, _, err := readKey(path)
+	key, _, err := ReadPublicKey(path)
 	if err != nil {
 		return Seed{}, err
 	}

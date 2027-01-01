@@ -16,7 +16,7 @@ for nested filesystems before you proceed.
 ## Start a guided installation
 
 On amd64 live media, run `awaken guide` before you partition. It asks about
-the machine, storage, kernel, networking, and first login. Each step links
+the machine, storage, kernel, init system, networking, and first login. Each step links
 to the relevant [Gentoo Handbook](https://wiki.gentoo.org/wiki/Handbook:AMD64)
 chapter. Start with a console and the binary kernel if you want to get to
 a working login before customizing X or building your own kernel.
@@ -56,7 +56,7 @@ Add `--kernel-config FILE` to check an existing kernel configuration.
      --stage3 ./stage3.tar.xz --sha512 "$expected"
    ```
 
-2. Resolve any blockers. Extract the OpenRC stage3 yourself, mount the
+2. Resolve any blockers. Extract the matching stage3 yourself, mount the
    boot filesystems, prepare the chroot, and review the package previews.
    Install the packages and stage the matching kernel bundle using the
    plan. Replace placeholders with your own paths and device identifiers.
@@ -174,8 +174,8 @@ template's boot requirements. The editor never resizes existing data.
 ### Provision a new storage image
 
 Use `awaken provision` to rehearse storage before touching a real disk.
-It prepares an empty root and boot filesystems. Installing a stage3,
-kernel, and bootloader is a separate step. This image cannot boot yet.
+By default, this creates empty root and boot filesystems. To include
+Gentoo, see [Build a Gentoo system image](#build-a-gentoo-system-image).
 
 ```sh
 bin/awaken provision --disk-size 16GiB --storage luks-lvm \
@@ -239,6 +239,80 @@ python3 scripts/rehearse-provision.py --awaken bin/awaken --kernel ./linux \
   --busybox ./busybox --cryptsetup ./cryptsetup --lvm ./lvm --btrfs ./btrfs --kvm
 ```
 
+### Build a Gentoo system image
+
+This example targets an amd64 UEFI guest with a plain XFS root, wired
+DHCP, and SSH. Use a trusted stage3 and verify the signature on the
+digest file separately. Set `expected` to its SHA-512 for that archive.
+Use `--init openrc` with an OpenRC stage3 or `--init systemd` with a
+systemd stage3. Profiles created before this option default to OpenRC.
+
+```sh
+bin/awaken guide --batch --hostname kestrel --user alex --login ssh \
+  --init systemd --storage plain --fs xfs --kernel custom --initramfs maize \
+  --disk-size 8GiB --save ./guest.json
+
+uuid=$(cat /proc/sys/kernel/random/uuid) || exit 1
+bin/awaken kernel stage --kernel-tree /usr/src/linux --config ./guest.config \
+  --busybox ./busybox --fs xfs --device "UUID=$uuid" --serial \
+  --require-built-in VIRTIO_NET --require-built-in VIRTIO_PCI \
+  --output ./guest-boot --apply || exit 1
+
+bin/awaken provision --profile ./guest.json --disk-size 8GiB \
+  --stage3 ./stage3.tar.xz --sha512 "$expected" --bundle ./guest-boot \
+  --authorized-key ./login.pub --output ./guest.raw \
+  --kernel ./installer-linux --busybox ./busybox --kvm
+```
+
+The last command previews the installation. Review the hostname, user,
+key fingerprint, storage, and package requests. Repeat with `--apply`
+to create the image. Use `--json` for the `system` object or run the TUI
+build with `--tui`. Supply one Ed25519 public key. The account joins
+wheel. **Plan administrator access separately.** Only `--allow-root-key`
+authorizes the same key for root.
+
+- `--kernel` runs the installer guests. The staged bundle supplies the
+  kernel for the installed OS. Check the target network driver. The
+  installer needs the storage tools above, XZ Utils in PATH, and BusyBox
+  with XZ tar extraction. This path uses numeric owners but does not
+  restore extended attributes or ACLs. Use manual extraction if needed.
+- Generate a new UUID per disk. For Maize with LUKS, give the bundle the
+  outer UUID. For dracut or genkernel, use a filesystem UUID and a
+  separate `--luks-uuid` when encrypted. For unencrypted LVM use dracut
+  or genkernel. The automated image path requires GPT and GRUB UEFI.
+- To add packages, append `--arise ./arise --repository ./gentoo
+  --binpkgs ./binpkgs --package app-arch/lz4`. Repeat `--package` for
+  each unversioned category/name. Use a trusted static Arise, a local
+  repository with the profile and dependencies, and compatible binary
+  packages. Choose an output path outside the bundle, repository,
+  and package cache. Combined installation inputs must fit in 4 GiB.
+- The first VM checks the archive, extracts it, runs Arise's binary-only
+  preview and approved plan when requested, and finishes the installation.
+  The offline repository, package cache, temporary Arise binary, and
+  rollback store stay outside the installed system. The second VM checks
+  mounts, boot files, SSH configuration, requested packages, and world
+  entries on the read-only disk. A failed check prevents publication.
+
+**Test the actual boot separately.** `verified` covers installation checks.
+To repeat the firmware test, run `python3 scripts/rehearse-system.py
+--awaken bin/awaken --firmware ./OVMF.fd` with the same profile, stage3,
+digest, bundle, installer kernel, BusyBox, and optional package and guest
+tool flags. The script supplies its own temporary keys and 8 GiB image.
+Use a serial boot bundle with virtio networking. It boots a disposable
+snapshot, connects over loopback SSH, checks PID 1 and the mounts, and
+requires rejection of a second key and root login.
+
+The KVM rehearsal passed on XFS with a custom 7.3.0-gentoo kernel and
+a Maize initramfs in both of these configurations.
+
+| amd64 stage3 | Storage | Offline package check |
+| --- | --- | --- |
+| OpenRC 20260906T170102Z | LVM inside LUKS2 | Installed lz4 and snowball-stemmer |
+| systemd 20261231T001550Z | Plain GPT partition | Reinstalled lz4 and installed snowball-stemmer |
+
+Both guests mounted root, `/boot`, and the EFI partition and retained the
+requested world entries across boot. These tests cover virtual hardware.
+
 ### Plan an encrypted laptop
 
 Try a layout before picking a real disk. The example assumes an empty
@@ -275,7 +349,7 @@ that your passphrase, recovery media, or boot firmware work.
 
 ## Plan a first boot
 
-Start before partitioning. Choose an amd64 OpenRC system that can boot to
+Start before partitioning. Choose an amd64 OpenRC or systemd system that can boot to
 a console. The default uses Gentoo's prebuilt kernel. Choose
 `--kernel custom` to plan a source build for the first boot. Add X after
 you have a working login.
@@ -283,6 +357,7 @@ you have a working login.
 ```sh
 make build tui
 bin/awaken first-boot
+bin/awaken first-boot --init systemd --kernel-config ./guest.config
 bin/awaken first-boot --fs btrfs --storage luks --loader grub-bios --json
 bin/awaken-tui first-boot --tui --session x-no-elogind --kernel-config ./old.config
 ```
@@ -342,7 +417,7 @@ and GPT.
 
 ## Finish a fresh installation
 
-After verifying and extracting a trusted amd64 OpenRC stage3, mount
+After verifying and extracting a trusted amd64 OpenRC or systemd stage3, mount
 the separate ext4 boot partition at `/boot` and the FAT EFI partition at
 `/boot/efi` under the new root. Use a staged GRUB UEFI bundle matching
 the root device, encryption, LVM, and subvolume. Run from trusted live
@@ -366,8 +441,14 @@ root passwords. Keep the terminal attached and make the target's virtual
 filesystems available for PAM. Use `--network offline` to leave DHCP off.
 
 For a remote login, use `--network dhcp --authorized-key ./login.pub`.
-Supply a single Ed25519 public key. The target enables dhcpcd and
-key-only SSH. The report shows the key fingerprint. Root SSH stays off
+Supply a single Ed25519 public key. OpenRC uses dhcpcd. Select
+`--init systemd` for a matching stage3 to use networkd and resolved.
+The systemd installer leaves an empty `/etc/machine-id` for first boot
+and refuses existing network files or resolver configuration. Use a
+console session for systemd and set up the desktop after first login.
+The NoCloud service and stage4 export rehearsal currently require OpenRC.
+
+Both paths configure key-only SSH. The report shows the key fingerprint. Root SSH stays off
 unless you add `--allow-root-key`, which grants the same key root access.
 A wheel account alone cannot administer the system. Plan a local root
 password or an explicit administrative access path.

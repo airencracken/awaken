@@ -98,3 +98,46 @@ func TestGuestCheckOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineMediaBoundaries(t *testing.T) {
+	d := t.TempDir()
+	src := filepath.Join(d, "repo")
+	if err := os.Mkdir(src, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "item"), []byte("hello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../outside", filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(src, ".arise-recovery"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, ".arise-recovery", "private"), []byte("keep local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	limit := budget(5)
+	dst := filepath.Join(d, "copy")
+	if err := limit.tree(t.Context(), src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, ".arise-recovery")); !os.IsNotExist(err) {
+		t.Fatal("included host recovery data")
+	}
+	if v, err := os.Readlink(filepath.Join(dst, "link")); err != nil || v != "../outside" || limit != 0 {
+		t.Fatal(v, err, limit)
+	}
+	if err := limit.tree(t.Context(), src, filepath.Join(d, "over")); err == nil {
+		t.Fatal("ignored combined copy budget")
+	}
+	limit = 100
+	if err := limit.tree(t.Context(), src, filepath.Join(src, "inside")); err == nil {
+		t.Fatal("recursive copy")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := limit.tree(ctx, src, filepath.Join(d, "cancelled")); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

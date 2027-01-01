@@ -22,16 +22,21 @@ import (
 const provisionUsage = `awaken provision --disk-size SIZE [--sector-size 512|4096] [--root-size SIZE]
   [--profile FILE | --loader grub-efi|grub-bios|extlinux --table gpt|mbr
     --storage plain|lvm|luks|luks-lvm --fs ext4|xfs|btrfs --lv VG/LV --subvol NAME]
+  [--stage3 STAGE.tar.xz --sha512 HEX --bundle DIR --authorized-key FILE [--allow-root-key]
+    [--arise FILE --repository DIR --binpkgs DIR --package CATEGORY/NAME ...]]
   [--edit OP ...] [--json | --tui]
   [--apply --output NEW.raw --kernel LINUX --busybox FILE [--kvm]
     [--key-file PRIVATE_FILE] [--cryptsetup FILE] [--lvm FILE] [--btrfs FILE]
     [--qemu FILE] [--bios FILE] [--rom-dir DIR]]
 
-Preview an empty system disk. With --apply, use two isolated QEMU guests to
+Preview a new storage or Gentoo system image. With --apply, use two isolated QEMU guests to
 format and verify a fresh raw image. Existing paths and devices are refused.
 Use trusted tools and a trusted kernel. Encrypted images prompt twice on a
 terminal or use the exact bytes of a private key file. Never pass a secret
-on the command line. No OS, boot code, or account is installed.
+on the command line. Storage only by default. For a system image, use a
+GRUB UEFI SSH profile, trusted OpenRC or systemd stage3, and a matching UUID boot bundle.
+Only use trusted offline package inputs. Verification checks installed files
+and mounts. Test the firmware boot separately.
 `
 
 func imageKey(path string, diag io.Writer) ([]byte, error) {
@@ -136,16 +141,29 @@ func preparePlan(c plan.Choices, disk, root, subvol, output string, sector int64
 	if subvol != "" {
 		step("Create and mount Btrfs subvolume " + subvol + ".")
 	}
-	step("Close mappings. Reopen in a fresh read-only guest and check all mounts.")
-	step("Publish the new image only after verification. No OS or bootloader installed.")
+
 	return p, nil
 }
 
 func provisionText(p provision.Plan) string {
 	var b strings.Builder
-	fmt.Fprintln(&b, "Awaken  |  New storage image  |  "+p.Loader+"  |  "+p.Storage)
+	kind := "storage"
+	if p.System != nil {
+		kind = "Gentoo system"
+	}
+	fmt.Fprintln(&b, "Awaken  |  New "+kind+" image  |  "+p.Loader+"  |  "+p.Storage)
 	if p.Output != "" {
 		fmt.Fprintln(&b, "Destination  "+safe(p.Output))
+	}
+	if p.System != nil {
+		fmt.Fprintln(&b, "Stage3 SHA-512  "+p.System.SHA512)
+		fmt.Fprintln(&b, "Boot manifest SHA-256  "+p.System.Boot.Manifest)
+		if p.System.Boot.LUKSUUID != "" {
+			fmt.Fprintln(&b, "LUKS UUID  "+p.System.Boot.LUKSUUID)
+		}
+		if p.System.Boot.FilesystemUUID != "" {
+			fmt.Fprintln(&b, "Root UUID  "+p.System.Boot.FilesystemUUID)
+		}
 	}
 	fmt.Fprintln(&b, draftText(p.Table))
 	for i, s := range p.Steps {
@@ -164,6 +182,17 @@ func provisionImage(ctx context.Context, args []string, out, diag io.Writer) int
 	f.SetOutput(diag)
 	f.Usage = func() { fmt.Fprint(diag, provisionUsage) }
 	var tools provision.Tools
+	var machine stage.Profile
+	var src provision.Sources
+	f.BoolVar(&src.AllowRoot, "allow-root-key", false, "also authorize this login key for root")
+	f.StringVar(&src.Stage3, "stage3", "", "amd64 stage3.tar.xz")
+	f.StringVar(&src.SHA512, "sha512", "", "authenticated stage3 digest")
+	f.StringVar(&src.Bundle, "bundle", "", "staged kernel bundle")
+	f.StringVar(&src.PublicKey, "authorized-key", "", "Ed25519 public key")
+	f.StringVar(&src.Arise, "arise", "", "static Arise binary")
+	f.StringVar(&src.Repository, "repository", "", "local Gentoo repository")
+	f.StringVar(&src.Binpkgs, "binpkgs", "", "binary package cache")
+	f.Func("package", "category/name", func(s string) error { src.Packages = append(src.Packages, s); return nil })
 	c := plan.Choices{Kernel: "binary", Session: "console"}
 	disk := f.String("disk-size", "", "image capacity")
 	sector := f.Int64("sector-size", 512, "logical sector size")
@@ -223,6 +252,7 @@ func provisionImage(ctx context.Context, args []string, out, diag io.Writer) int
 		if err != nil {
 			return fail(err)
 		}
+		machine = p
 		c, *subvol = p.Choices(), p.Subvol
 	}
 	if *keyfile != "" && !c.Encrypted() {
@@ -231,6 +261,12 @@ func provisionImage(ctx context.Context, args []string, out, diag io.Writer) int
 	p, err := preparePlan(c, *disk, *root, *subvol, *output, *sector, edits)
 	if err != nil {
 		return fail(err)
+	}
+	if err = p.WithSystem(machine, src); err != nil {
+		return fail(err)
+	}
+	if p.System == nil {
+		p.Steps = append(p.Steps, "Close mappings. Reopen in a fresh read-only guest and check all mounts.", "Publish the new image only after verification. No OS or bootloader installed.")
 	}
 	if *apply && (*output == "" || tools.Kernel == "" || tools.Busybox == "") {
 		return fail(errors.New("--apply needs --output NEW.raw, --kernel LINUX and --busybox FILE"))
@@ -262,7 +298,11 @@ func provisionImage(ctx context.Context, args []string, out, diag io.Writer) int
 			defer clear(key)
 		}
 		if !*js {
-			fmt.Fprintln(diag, "Preparing storage and checking it in two isolated guests...")
+			if p.System == nil {
+				fmt.Fprintln(diag, "Preparing storage and checking it in two isolated guests...")
+			} else {
+				fmt.Fprintln(diag, "Preparing the stage3, installing Gentoo, and checking the disk in isolated guests...")
+			}
 		}
 		if err = p.Create(ctx, tools, key); err != nil {
 			return fail(err)

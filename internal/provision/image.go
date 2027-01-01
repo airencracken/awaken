@@ -52,13 +52,24 @@ func (p Plan) boot(ctx context.Context, t Tools, image string, key []byte, verif
 		"-accel", accel, "-cpu", cpu, "-m", "2048", "-machine", "pc", "-kernel", t.Kernel, "-initrd", "/proc/self/fd/3",
 		"-append", "console=ttyS0,115200 loglevel=4 rdinit=/init reboot=k panic=1",
 		"-blockdev", string(disk), "-device", fmt.Sprintf("virtio-blk-pci,drive=target,logical_block_size=%d,physical_block_size=%d", p.Table.SectorSize, p.Table.SectorSize)}
+	if t.media != "" {
+		drive, err := mediaDrive(t.media)
+		if err != nil {
+			return err
+		}
+		args = append(args, "-blockdev", drive, "-device", "virtio-blk-pci,drive=media")
+	}
 	if t.BIOS != "" {
 		args = append(args, "-bios", t.BIOS)
 	}
 	if t.ROMDir != "" {
 		args = append(args, "-L", t.ROMDir)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	timeout := 10 * time.Minute
+	if p.System != nil && !verify {
+		timeout = 45 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, t.QEMU, args...)
 	cmd.ExtraFiles = []*os.File{ram}
@@ -73,9 +84,20 @@ func (p Plan) boot(ctx context.Context, t Tools, image string, key []byte, verif
 		return fmt.Errorf("start or run %s guest: %w. Check QEMU, firmware and acceleration", mode, err)
 	}
 	if !bytes.Contains(log.buffer.Bytes(), []byte("\nAWAKEN-"+mode+"-OK\r\n")) && !bytes.Contains(log.buffer.Bytes(), []byte("\nAWAKEN-"+mode+"-OK\n")) {
-		for _, step := range strings.Fields("devices efi boot luks-format luks-open lvm format-root subvolume mount-root close") {
+		for _, step := range strings.Fields("devices efi boot luks-format luks-open lvm format-root subvolume mount-root close media stage3-check stage3-extract packages system-mounts installed-files services install") {
 			if bytes.Contains(log.buffer.Bytes(), []byte("AWAKEN-FAILED "+step)) {
-				return fmt.Errorf("%s guest failed during %s. Check kernel support and guest tools", mode, step)
+				advice := map[string]string{
+					"stage3-check":    "Check the signed stage3 digest, archive contents, and available root space.",
+					"stage3-extract":  "Check the XZ stage3 and BusyBox tar support.",
+					"packages":        "Check the Arise binary, package names, repository, and matching binary packages and USE flags.",
+					"install":         "Check that the stage3 matches the profile init system and that the bundle is complete.",
+					"services":        "Check the network and SSH services in the selected stage3.",
+					"installed-files": "Check the installed boot files, SSH key, and mount configuration.",
+				}[step]
+				if advice == "" {
+					advice = "Check kernel support and guest tools."
+				}
+				return fmt.Errorf("%s guest failed during %s. %s", mode, step, advice)
 			}
 		}
 		return fmt.Errorf("%s guest did not confirm success. Check early drivers, BusyBox, and serial console support", mode)
@@ -118,6 +140,12 @@ func (p Plan) create(ctx context.Context, t Tools, key []byte, run guest) error 
 		return err
 	}
 	defer os.RemoveAll(dir)
+	if p.System != nil {
+		t.media, err = p.System.media(ctx, dir)
+		if err != nil {
+			return err
+		}
+	}
 	image := filepath.Join(dir, "disk.raw")
 	if err = storage.CreatePartitionImage(image, p.Table); err != nil {
 		return err

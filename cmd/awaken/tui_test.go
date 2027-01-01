@@ -145,3 +145,23 @@ func TestInitramfsChoice(t *testing.T) {
 		t.Fatal(s.boot.Choices)
 	}
 }
+
+func TestInitChoice(t *testing.T) {
+	p, err := plan.FirstBootPlan(plan.Choices{Storage: "plain", FS: "xfs", Loader: "grub-efi", Session: "x-no-elogind"}, plan.KernelConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := screen{width: 110, height: 30, boot: &bootReview{FirstBoot: p}}
+	s.Update(tea.KeyPressMsg{Code: 'a'})
+	if s.boot.Choices.Init != "systemd" || s.boot.Choices.Session != "console" || !strings.Contains(s.View().Content, "systemd") || !strings.Contains(command(s.boot.Tools.Guided), "--init systemd") {
+		t.Fatal(s.View().Content)
+	}
+	s.Update(tea.KeyPressMsg{Code: 'x'})
+	if s.boot.Choices.Session != "console" {
+		t.Fatal(s.boot)
+	}
+	s.Update(tea.KeyPressMsg{Code: 'a'})
+	if s.boot.Choices.Init != "openrc" || strings.Contains(command(s.boot.Tools.Guided), "systemd") {
+		t.Fatal(s.boot)
+	}
+}

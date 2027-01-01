@@ -24,7 +24,7 @@ func askGuide(t *testing.T, want int, stdin string, args ...string) string {
 
 func TestInterviewProfile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "laptop's plan.json")
-	answers := []string{"Kestrel", "kestrel", "root", "alex", "plain", "btrfs", "../bad", "@/root", "", "custom", "genkernel", ":back", "dracut", "offline", "x-no-elogind", "yes"}
+	answers := []string{"Kestrel", "kestrel", "root", "alex", "plain", "btrfs", "../bad", "@/root", "", "custom", "genkernel", ":back", "dracut", "openrc", "offline", "x-no-elogind", "yes"}
 	text := askGuide(t, 0, strings.Join(answers, "\n"), "--save", path)
 	for _, term := range []string{"lowercase", "non-root", "relative Btrfs", "@/root", "--profile", "dracut", "x-no-elogind", "Profile saved", "--pretend", handbook + "Stage"} {
 		if !strings.Contains(text, term) {
@@ -59,7 +59,7 @@ func TestInterviewProfile(t *testing.T) {
 	if !foundDisks {
 		t.Fatal("missing native disk review")
 	}
-	edited := askGuide(t, 0, "merlin\n\n\next4\n\nbinary\n\n\nyes\n", "--profile", path, "--edit")
+	edited := askGuide(t, 0, "merlin\n\n\next4\n\nbinary\n\n\n\nyes\n", "--profile", path, "--edit")
 	if !strings.Contains(edited, "--hostname merlin") || strings.Contains(edited, "--profile") || strings.Contains(edited, "@/root") {
 		t.Fatal(edited)
 	}
@@ -160,7 +160,7 @@ func TestGuideKernelBlockStopsSave(t *testing.T) {
 
 func TestGuideStorage(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "desktop.json")
-	answers := []string{"kestrel", "alex", "", "", "", "vg/a b", "kestrel/root", "1TiB", "128GiB", "", "", "", "", "yes"}
+	answers := []string{"kestrel", "alex", "", "", "", "vg/a b", "kestrel/root", "1TiB", "128GiB", "", "", "", "", "", "yes"}
 	result := askGuide(t, 0, strings.Join(answers, "\n"), "--disk-size", "512GB", "--save", file)
 	for _, part := range []string{"use --lv", "choose a root LV", "VG free 346.30 GiB", "131072 MiB", "/dev/kestrel/root", "--lv kestrel/root", "--luks-uuid LUKS_UUID"} {
 		if !strings.Contains(result, part) {

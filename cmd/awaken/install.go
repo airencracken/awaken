@@ -21,7 +21,7 @@ awaken install --target DIR --from BUNDLE --hostname NAME --user LOGIN
   --network offline|dhcp [--console-passwords] [--authorized-key FILE | --nocloud [--grow-root]]
   [--allow-root-key] [--apply] [--json | --tui]
 
-Finish a trusted, freshly extracted amd64 OpenRC stage3. Mount root,
+Finish a trusted amd64 stage3. Select --init openrc (default) or --init systemd. Mount root,
 ext4 /boot and FAT /boot/efi first. Preview by default. Apply runs target
 programs as root, creates a wheel user, saves the original fstab, writes
 UUID mounts, and publishes the kernel and unsigned GRUB UEFI fallback.
@@ -38,6 +38,7 @@ func guided(ctx context.Context, args []string, out, diag io.Writer) int {
 	f.SetOutput(diag)
 	f.Usage = func() { fmt.Fprint(diag, guidedHelp) }
 	var s stage.Settings
+	f.StringVar(&s.Init, "init", "openrc", "init system")
 	profile := f.String("profile", "", "machine profile from awaken guide")
 	target := f.String("target", "", "mounted stage3")
 	from := f.String("from", "", "kernel bundle")
@@ -74,7 +75,7 @@ func guided(ctx context.Context, args []string, out, diag io.Writer) int {
 		var conflict string
 		f.Visit(func(opt *flag.Flag) {
 			switch opt.Name {
-			case "hostname", "user", "network", "console-passwords", "nocloud":
+			case "init", "hostname", "user", "network", "console-passwords", "nocloud":
 				conflict = opt.Name
 			}
 		})
@@ -132,7 +133,7 @@ func guided(ctx context.Context, args []string, out, diag io.Writer) int {
 
 func describeGuided(r stage.Guided) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Gentoo OpenRC  |  %s  |  %s networking\nNew wheel account  %s\n", r.Hostname, r.Network, r.User)
+	fmt.Fprintf(&b, "Gentoo %s  |  %s  |  %s networking\nNew wheel account  %s\n", r.Init, r.Hostname, r.Network, r.User)
 	if r.Console {
 		fmt.Fprintln(&b, "Local passwords for the new user and root")
 	}

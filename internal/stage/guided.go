@@ -22,6 +22,7 @@ import (
 )
 
 type Settings struct {
+	Init      string `json:"init,omitempty"`
 	Hostname  string `json:"hostname"`
 	User      string `json:"user"`
 	Network   string `json:"network"`
@@ -49,6 +50,12 @@ func validateHostname(host string) error {
 }
 
 func (s Settings) validate() error {
+	if s.Init != "" && s.Init != "openrc" && s.Init != "systemd" {
+		return errors.New("choose openrc or systemd for --init")
+	}
+	if s.Init == "systemd" && s.NoCloud {
+		return errors.New("the NoCloud service currently requires OpenRC")
+	}
 	if err := validateHostname(s.Hostname); err != nil {
 		return err
 	}
@@ -142,9 +149,51 @@ func fresh(root *os.Root, s Settings, fs string) error {
 			return fmt.Errorf("expected a fresh stage3, inspect %q before continuing", name)
 		}
 	}
-	files := []string{"etc/gentoo-release", "etc/passwd", "etc/fstab", "etc/init.d/hostname", "usr/sbin/useradd"}
-	if s.Network == "dhcp" {
-		files = append(files, "etc/init.d/dhcpcd")
+	files := []string{"etc/gentoo-release", "etc/passwd", "etc/fstab", "usr/sbin/useradd"}
+	if s.Init == "systemd" {
+		init, err := root.Stat("sbin/init")
+		manager, e := root.Stat("usr/lib/systemd/systemd")
+		if err != nil || e != nil || !os.SameFile(init, manager) {
+			return errors.New("expected a systemd stage3 with /sbin/init pointing to systemd")
+		}
+		files = append(files, "usr/bin/systemctl", "usr/lib/systemd/systemd")
+		if s.KeyFile != "" {
+			files = append(files, "usr/lib/systemd/system/sshd.service")
+		}
+		if s.Network == "dhcp" {
+			files = append(files, "usr/lib/systemd/system/systemd-networkd.service", "usr/lib/systemd/system/systemd-resolved.service")
+			if _, err := root.Lstat("etc/resolv.conf"); !errors.Is(err, os.ErrNotExist) {
+				return errors.New("refusing to replace existing /etc/resolv.conf")
+			}
+			net, err := root.Open("etc/systemd/network")
+			if err != nil {
+				return err
+			}
+			names, err := net.Readdirnames(-1)
+			net.Close()
+			if err != nil {
+				return err
+			}
+			for _, n := range names {
+				if strings.HasSuffix(n, ".network") {
+					return fmt.Errorf("review existing network configuration %q", n)
+				}
+			}
+		}
+		if _, err := root.Lstat("etc/systemd/system-preset/00-awaken.preset"); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("expected a fresh systemd preset directory")
+		}
+	} else {
+		if _, err := root.Lstat("usr/lib/systemd/systemd"); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("found systemd, check the stage3 and select --init systemd")
+		}
+		files = append(files, "etc/init.d/hostname")
+		if s.Network == "dhcp" {
+			files = append(files, "etc/init.d/dhcpcd")
+		}
+		if s.KeyFile != "" || s.NoCloud {
+			files = append(files, "etc/init.d/sshd")
+		}
 	}
 	if s.NoCloud {
 		files = append(files, "etc/conf.d/sshd")
@@ -156,7 +205,7 @@ func fresh(root *os.Root, s Settings, fs string) error {
 		}
 	}
 	if s.KeyFile != "" || s.NoCloud {
-		files = append(files, "etc/init.d/sshd", "etc/ssh/sshd_config")
+		files = append(files, "etc/ssh/sshd_config")
 	}
 	for _, name := range files {
 		fi, err := root.Lstat(name)
@@ -245,10 +294,11 @@ console=$6
 fstab=$7
 policy=$8
 service=$9
+manager=${10}
 test -x /sbin/init && test -x /bin/bash && test -x /usr/sbin/useradd || exit 1
-if [[ $net == dhcp ]]; then test -x /etc/init.d/dhcpcd || exit 1; fi
+if [[ $manager != systemd && $net == dhcp ]]; then test -x /etc/init.d/dhcpcd || exit 1; fi
 if [[ -n $key || -n $policy ]]; then
-	test -x /etc/init.d/sshd && test -d /etc/ssh/sshd_config.d || exit 1
+	[[ $manager == systemd || -x /etc/init.d/sshd ]] && test -d /etc/ssh/sshd_config.d || exit 1
 fi
 useradd -m -U -s /bin/bash -G wheel "$name" || exit 1
 if [[ $console == true ]]; then
@@ -275,13 +325,31 @@ if [[ -n $policy ]]; then
 	printf '\nrc_need="${rc_need} awaken-cloud"\n' >> /etc/conf.d/sshd || exit 1
 fi
 if [[ -n $key || -n $policy ]]; then
-	printf 'AuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin %s\n' "$access" > /etc/ssh/sshd_config.d/00-awaken.conf &&
-	ln -s /etc/init.d/sshd /etc/runlevels/default/sshd || exit 1
+	printf 'AuthenticationMethods publickey\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin %s\n' "$access" > /etc/ssh/sshd_config.d/00-awaken.conf || exit 1
+	if [[ $manager != systemd ]]; then ln -s /etc/init.d/sshd /etc/runlevels/default/sshd || exit 1; fi
 	if [[ -n $policy ]]; then
 		printf 'AuthorizedKeysFile .ssh/authorized_keys /var/lib/awaken-cloud/keys/%%u\n' >> /etc/ssh/sshd_config.d/00-awaken.conf || exit 1
 	fi
 fi
-if [[ $net == dhcp ]]; then
+if [[ $manager == systemd ]]; then
+	umask 022
+	# The kernel mounts root read-only. Give PID 1 an empty bind-mount
+	# target for its transient machine ID until root becomes writable.
+	: > /etc/machine-id || exit 1
+	units=()
+	if [[ -n $key ]]; then units+=(sshd.service); fi
+	if [[ $net == dhcp ]]; then
+		printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=yes\n' > /etc/systemd/network/20-awaken.network &&
+		ln -s /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf || exit 1
+		units+=(systemd-networkd.service systemd-resolved.service)
+	fi
+	if (( ${#units[@]} )); then
+		# Keep the explicit selections across first-boot preset application.
+		install -d -m 0755 /etc/systemd/system-preset &&
+		printf 'enable %s\n' "${units[@]}" > /etc/systemd/system-preset/00-awaken.preset &&
+		systemctl --root=/ --no-reload enable "${units[@]}" || exit 1
+	fi
+elif [[ $net == dhcp ]]; then
 	ln -s /etc/init.d/dhcpcd /etc/runlevels/default/dhcpcd || exit 1
 fi
 umask 022
@@ -291,7 +359,7 @@ ln /etc/fstab /etc/fstab.awaken-original &&
 mv -T /etc/fstab.awaken-new /etc/fstab
 `
 
-func readKey(path string) (string, string, error) {
+func ReadPublicKey(path string) (string, string, error) {
 	file, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return "", "", err
@@ -308,6 +376,9 @@ func readKey(path string) (string, string, error) {
 }
 
 func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guided, diag io.Writer) (Guided, error) {
+	if s.Init == "" {
+		s.Init = "openrc"
+	}
 	r := Guided{Schema: "awaken.install/v1", Settings: s}
 	if err := s.validate(); err != nil {
 		return r, err
@@ -315,7 +386,7 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 	key := ""
 	if s.KeyFile != "" {
 		var err error
-		key, r.KeyID, err = readKey(s.KeyFile)
+		key, r.KeyID, err = ReadPublicKey(s.KeyFile)
 		if err != nil {
 			return r, err
 		}
@@ -382,7 +453,7 @@ func Guide(ctx context.Context, from, target string, s Settings, reviewed *Guide
 		defer binary.Close()
 		extra = append(extra, binary)
 	}
-	cmd := exec.CommandContext(ctx, "/bin/bash", "--noprofile", "--norc", "-c", configure, "awaken", s.User, s.Hostname, s.Network, key, access, fmt.Sprint(s.Console), r.Fstab, string(policy), cloudService)
+	cmd := exec.CommandContext(ctx, "/bin/bash", "--noprofile", "--norc", "-c", configure, "awaken", s.User, s.Hostname, s.Network, key, access, fmt.Sprint(s.Console), r.Fstab, string(policy), cloudService, s.Init)
 	cmd.ExtraFiles = extra
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: path}

@@ -89,6 +89,9 @@ func (p *FirstBoot) kernelTools(crypt, lvm bool) {
 		t.Install = []string{"awaken", "kernel", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo"}
 		t.Guided = []string{"awaken", "install", "--from", "NEW_DIR", "--target", "/mnt/gentoo",
 			"--hostname", "HOSTNAME", "--user", "LOGIN", "--network", "offline", "--console-passwords"}
+		if c.Init == "systemd" {
+			t.Guided = append(t.Guided, "--init", c.Init)
+		}
 	}
 	p.Tools = t
 }

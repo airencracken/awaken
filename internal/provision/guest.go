@@ -19,6 +19,7 @@ import (
 )
 
 type Plan struct {
+	System     *System                `json:"system,omitempty"`
 	Schema     string                 `json:"schema"`
 	Table      storage.PartitionTable `json:"partition_table"`
 	Loader     string                 `json:"loader"`
@@ -34,6 +35,7 @@ type Plan struct {
 }
 
 type Tools struct {
+	media                                   string
 	Kernel, Busybox, Cryptsetup, LVM, Btrfs string
 	QEMU, BIOS, ROMDir                      string
 	KVM                                     bool
@@ -45,6 +47,10 @@ func (p Plan) choices() plan.Choices {
 
 func (p Plan) tools(t Tools) map[string]string {
 	tools := map[string]string{"busybox": t.Busybox, "mke2fs": "mke2fs"}
+	if p.System != nil {
+		tools["awaken"] = "/proc/self/exe"
+		tools["xz-real"] = "xz"
+	}
 	if p.Loader == "grub-efi" {
 		tools["mkfs.fat"] = "mkfs.fat"
 	}
@@ -64,7 +70,7 @@ func (p Plan) tools(t Tools) map[string]string {
 }
 
 // Every command is fixed except for numbers, validated storage choices,
-// VG/LV names, and a validated relative subvolume. Only /dev/vda is attached.
+// VG/LV names, and a validated relative subvolume. Only /dev/vda can be writable.
 func (p Plan) script(verify bool) string {
 	var b strings.Builder
 	b.WriteString(`#!/bin/busybox sh
@@ -83,9 +89,15 @@ run /bin/busybox mount -n -t sysfs sysfs /sys
 run /bin/busybox --install -s /bin
 run mkdir -p /run/lock /mnt /tmp /etc/lvm
 run test -b /dev/vda
-run test ! -e /dev/vdb
 `)
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+	if p.System == nil {
+		line("run test ! -e /dev/vdb")
+	} else {
+		line("run test -b /dev/vdb")
+		line("run grep -qx 1 /sys/block/vdb/ro")
+		line("run test ! -e /dev/vdc")
+	}
 	mode := "write"
 	ro := ""
 	if verify {
@@ -126,7 +138,11 @@ run test ! -e /dev/vdb
 	if p.choices().Encrypted() {
 		if !verify {
 			line("step=luks-format")
-			line("run cryptsetup luksFormat --type luks2 --batch-mode --key-file /key %s", dev)
+			id := ""
+			if p.System != nil {
+				id = "--uuid " + p.System.Boot.LUKSUUID + " "
+			}
+			line("run cryptsetup luksFormat --type luks2 %s--batch-mode --key-file /key %s", id, dev)
 		}
 		line("step=luks-open")
 		line("run cryptsetup open %s--type luks2 --key-file /key %s outer", ro, dev)
@@ -147,10 +163,17 @@ run test ! -e /dev/vdb
 	}
 	if !verify {
 		line("step=format-root")
+		id := ""
+		if p.System != nil && p.System.Boot.FilesystemUUID != "" {
+			id = "-U " + p.System.Boot.FilesystemUUID + " "
+			if p.Filesystem == "xfs" {
+				id = "-m uuid=" + p.System.Boot.FilesystemUUID + " "
+			}
+		}
 		if p.Filesystem == "ext4" {
-			line("run mke2fs -q -t ext4 %s", dev)
+			line("run mke2fs -q -t ext4 %s%s", id, dev)
 		} else {
-			line("run mkfs.%s -q %s", p.Filesystem, dev)
+			line("run mkfs.%s -q %s%s", p.Filesystem, id, dev)
 		}
 		if p.Subvolume != "" {
 			line("step=subvolume")
@@ -173,6 +196,9 @@ run test ! -e /dev/vdb
 		line("run mkdir /mnt/.awaken-test")
 		line("run rmdir /mnt/.awaken-test")
 		line("run sync")
+	}
+	if p.System != nil {
+		p.System.install(&b, verify)
 	}
 	line("run umount -n /mnt")
 	line("step=close")
@@ -220,6 +246,13 @@ func (p Plan) archive(t Tools, key []byte, verify bool) (*os.File, error) {
 		}
 		if err = a.Tool("bin/"+name, source, dirs); err != nil {
 			return nil, fmt.Errorf("guest tool %s: %w", name, err)
+		}
+	}
+	if p.System != nil {
+		// Gentooling clears the decoder environment. Guest libraries live in /lib.
+		wrapper := "#!/bin/busybox sh\nexport LD_LIBRARY_PATH=/lib\nexec /bin/xz-real \"$@\"\n"
+		if err = a.File("bin/xz", 0755, int64(len(wrapper)), strings.NewReader(wrapper)); err != nil {
+			return nil, err
 		}
 	}
 	s := p.script(verify)

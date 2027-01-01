@@ -22,7 +22,7 @@ awaken guide --profile FILE [--edit | --json | --tui] [--save NEW_FILE]
 awaken guide --batch --hostname NAME --user LOGIN [--save NEW_FILE] [--json]
   [--storage luks-lvm|luks|lvm|plain] [--lv VG/LV] [--fs xfs|ext4|btrfs] [--subvol PATH]
   [--loader grub-efi|grub-bios|extlinux] [--table gpt|mbr] [--kernel binary|custom]
-  [--initramfs maize|dracut|genkernel] [--network dhcp|offline]
+  [--initramfs maize|dracut|genkernel] [--init openrc|systemd] [--network dhcp|offline]
   [--login console|ssh|console-ssh|nocloud] [--session console|x-elogind|x-no-elogind]
 
 Optional storage estimate for an empty disk, without probing any drives
@@ -82,6 +82,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 	f.StringVar(&w.root, "root-size", "auto", "estimated root LV size")
 	f.StringVar(&p.Hostname, "hostname", "", "machine name")
 	f.StringVar(&p.User, "user", "", "wheel login")
+	f.StringVar(&p.Init, "init", "openrc", "init system")
 	f.StringVar(&p.Network, "network", "dhcp", "network")
 	f.StringVar(&p.Login, "login", "console", "access")
 	f.StringVar(&p.Storage, "storage", plan.Storage[0], "root storage")
@@ -121,7 +122,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		var conflict string
 		f.Visit(func(opt *flag.Flag) {
 			switch opt.Name {
-			case "hostname", "user", "network", "login", "storage", "lv", "fs", "subvol", "loader", "table", "kernel", "initramfs", "session":
+			case "init", "hostname", "user", "network", "login", "storage", "lv", "fs", "subvol", "loader", "table", "kernel", "initramfs", "session":
 				conflict = opt.Name
 			}
 		})
@@ -331,11 +332,15 @@ func (r *guideReport) buildSteps(file, target string) {
 		}
 		storage.Advice = append(storage.Advice, "Optional rehearsal. Preview this storage budget on a new raw image before preparing physical disks.")
 		storage.Commands = append(storage.Commands, preview)
+		if file != "" && p.Login == "ssh" && p.Loader == "grub-efi" && !(p.Initramfs == "maize" && p.Storage == "lvm") {
+			storage.Advice = append(storage.Advice, "To build a Gentoo image, stage the kernel bundle with a fresh UUID. Replace the placeholders below and review the SSH key fingerprint before applying.")
+			storage.Commands = append(storage.Commands, append(append([]string{}, preview...), "--stage3", "STAGE3.tar.xz", "--sha512", "TRUSTED_SHA512", "--bundle", "BOOT_BUNDLE", "--authorized-key", "ED25519_PUBLIC_KEY"))
+		}
 	}
 	if p.Subvol != "" {
 		storage.Advice = append(storage.Advice, "Mount the Btrfs subvolume "+p.Subvol+" as root.")
 	}
-	stageStep := step("Verify the base system", "Stage", "Mount only the empty root at "+target+". Verify the Gentoo signature and use the trusted SHA-512. Extract the amd64 OpenRC stage3 manually only after the checks pass.")
+	stageStep := step("Verify the base system", "Stage", "Mount only the empty root at "+target+". Verify the Gentoo signature and use the trusted SHA-512. Extract the "+b.Baseline+" manually only after the checks pass.")
 	if r.Destination == nil || r.Destination.Source == nil {
 		check := []string{"awaken", "guide"}
 		if file != "" {
@@ -343,6 +348,9 @@ func (r *guideReport) buildSteps(file, target string) {
 		} else {
 			check = append(check, "--batch", "--hostname", p.Hostname, "--user", p.User, "--storage", p.Storage, "--fs", p.FS,
 				"--loader", p.Loader, "--table", p.Choices().TableType(), "--kernel", p.Kernel, "--initramfs", p.Initramfs, "--network", p.Network, "--login", p.Login, "--session", p.Session)
+			if p.Init == "systemd" {
+				check = append(check, "--init", p.Init)
+			}
 			if p.LV != "" {
 				check = append(check, "--lv", p.LV)
 			}
@@ -406,6 +414,9 @@ func (r *guideReport) buildSteps(file, target string) {
 			if p.Login == "nocloud" {
 				cmd = append(cmd, "--nocloud")
 			}
+		}
+		if file == "" && p.Init == "systemd" {
+			cmd = append(cmd, "--init", p.Init)
 		}
 		if p.NeedsKey() {
 			cmd = append(cmd, "--authorized-key", "ED25519_PUBLIC_KEY")

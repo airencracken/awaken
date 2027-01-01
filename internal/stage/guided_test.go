@@ -151,3 +151,52 @@ func TestFreshStage(t *testing.T) {
 		t.Fatal("active fstab")
 	}
 }
+
+func TestFreshSystemd(t *testing.T) {
+	d := t.TempDir()
+	for _, name := range []string{"usr/lib/systemd/systemd", "usr/bin/systemctl", "usr/bin/useradd", "etc/gentoo-release", "etc/fstab", "etc/passwd", "etc/ssh/sshd_config.d/.keep", "etc/systemd/network/.keep"} {
+		put(t, d+"/"+name, "")
+	}
+	for _, unit := range []string{"sshd", "systemd-networkd", "systemd-resolved"} {
+		put(t, d+"/usr/lib/systemd/system/"+unit+".service", "")
+	}
+	put(t, d+"/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+	r, err := os.OpenRoot(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for name, target := range map[string]string{"sbin": "usr/bin", "usr/sbin": "bin", "usr/bin/init": "../lib/systemd/systemd"} {
+		if err := r.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := Settings{Init: "systemd", Network: "dhcp", KeyFile: "key", User: "alex"}
+	if err := fresh(r, s, "xfs"); err != nil {
+		t.Fatal(err)
+	}
+	wrong := s
+	wrong.Init = "openrc"
+	if fresh(r, wrong, "xfs") == nil {
+		t.Fatal("accepted wrong init")
+	}
+	for _, path := range []string{"etc/systemd/network/00-wired.network", "etc/resolv.conf", "etc/machine-id", "etc/systemd/system-preset/00-awaken.preset"} {
+		put(t, d+"/"+path, "existing")
+		if fresh(r, s, "xfs") == nil {
+			t.Fatal("would overwrite", path)
+		}
+		if err := r.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Remove("usr/lib/systemd/system/systemd-networkd.service"); err != nil {
+		t.Fatal(err)
+	}
+	if fresh(r, s, "xfs") == nil {
+		t.Fatal("missing networkd")
+	}
+	s.Network, s.KeyFile, s.Console = "offline", "", true
+	if err := fresh(r, s, "xfs"); err != nil {
+		t.Fatal(err)
+	}
+}
