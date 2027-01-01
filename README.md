@@ -94,6 +94,27 @@ access to the devices. It skips mapped volumes. JSON `samples` entries
 use major:minor keys and omit UUIDs. The probe recognizes GPT, MBR,
 LUKS, LVM2, swap, XFS, Btrfs, FAT, and the shared ext2/3/4 signature.
 
+On a disk with a partition signature, `--probe` also reads the partition
+metadata. Inspect an offline raw image without a loop device or root access.
+
+```sh
+bin/awaken disks --image ./disk.raw
+bin/awaken disks --image ./4kn.raw --sector-size 4096 --json
+bin/awaken-tui disks --image ./disk.raw --tui
+```
+
+The image sector size defaults to 512 bytes. In the table, use **j/k** to
+select a partition or gap, **g/G** to jump to either end, and **u** to
+switch sizes between human units and sectors. On a live device, **p**
+switches between the partition table and the device tree with mounts.
+
+JSON `partition_table` ranges use inclusive sector numbers. Gaps exclude
+GPT metadata and MBR extended containers. **Gaps can hold boot code or
+other data.** A type code alone cannot identify a filesystem. Awaken
+checks both GPT copies (up to 4 MiB per entry array) or follows up to
+256 extended boot records. It refuses hybrid, overlapping, or inconsistent
+tables. It never repairs a table during inspection.
+
 For a new disk, run `bin/awaken guide --disk /dev/vdb` using its exact
 path. Partitions, mappings, signatures, mounts, active swap, zero capacity,
 or read-only media stop the plan. Otherwise the guide samples the disk
@@ -159,7 +180,7 @@ LVM volume inside LUKS2. Confirm the disk, firmware mode, and Secure
 Boot policy separately. Awaken makes no device selection.
 
 Press **s** for storage, **f** for filesystem, **b** for bootloader,
-**c** to switch kernels, **d** to cycle through Maize, dracut, and genkernel for a
+**t** for the partition table on BIOS, **c** to switch kernels, **d** to cycle through Maize, dracut, and genkernel for a
 custom kernel, and **x** for the later session. Tab through the views and scroll with j/k.
 Press q to print the selected plan for copying. Use `first-boot --help`
 for the same choices on the command line.
@@ -186,6 +207,25 @@ JSON uses `awaken.first-boot/v1`. Preview arguments are arrays in
 optionally `later_preview_argv`. For GRUB UEFI, `kernel_tools` includes
 `guided_install_template_argv` for a fresh stage and `install_template_argv`
 for boot files alone. Choose one. The planner never runs those commands.
+
+### Plan legacy BIOS
+
+```sh
+bin/awaken guide --batch --hostname tower --user alex --disk-size 256GiB \
+  --loader grub-bios --table mbr --storage plain --fs ext4
+bin/awaken first-boot --loader extlinux --table gpt --kernel-config ./old.config
+```
+
+| BIOS loader | MBR | GPT |
+| --- | --- | --- |
+| GRUB | First partition starts at 1 MiB to leave room for the core image | Separate 2 MiB unformatted BIOS boot partition |
+| Extlinux | Active primary `/boot` and `mbr.bin` | Legacy BIOS bootable flag on `/boot` and `gptmbr.bin` |
+
+The guide saves the table choice in your profile. Older profiles use GPT.
+MBR plans stop at 2 TiB assuming 512-byte sectors. Review the kernel check
+for `CONFIG_MSDOS_PARTITION` or `CONFIG_EFI_PARTITION`. Legacy bootloader
+installation is manual. Awaken's automated installer requires UEFI GRUB
+and GPT.
 
 ## Finish a fresh installation
 
@@ -449,6 +489,34 @@ filesystem seed disk. The harness answers the unlock prompt with a disposable
 test passphrase. The test init checks that root starts read-only, remounts it,
 writes and reads a probe, and returns it to read-only before `ROOT-PASS`.
 These tests use software emulation. No physical disk or host key is needed.
+
+### Rehearse legacy BIOS in QEMU
+
+Use a kernel with built-in virtio PCI and block drivers, ext4, devtmpfs,
+MBR, GPT, serial console, and initramfs support. Use static BusyBox and
+Awaken binaries. The harness needs QEMU, SeaBIOS, cpio, sfdisk, mke2fs,
+and either grub-mkimage or Extlinux.
+
+```sh
+python3 scripts/rehearse-bios.py --awaken bin/awaken --kernel ./linux \
+  --busybox ./busybox --bios ./bios.bin --modules /usr/lib/grub/i386-pc
+python3 scripts/rehearse-bios.py --awaken bin/awaken --kernel ./linux \
+  --busybox ./busybox --bios ./bios.bin --extlinux /usr/bin/extlinux \
+  --ldlinux /usr/lib/syslinux/modules/bios/ldlinux.c32 --mbr-dir /usr/lib/EXTLINUX \
+  --libc /lib64/libc.so.6 --ldso /lib64/ld-linux-x86-64.so.2
+```
+
+Adjust paths to match the host. Add `--kvm` for acceleration. Each run
+creates disposable sparse 8 GiB disks from the guide's plain ext4 layout.
+The Extlinux fixture installs the boot sector inside a setup VM and uses
+ext4 `/boot` without `64bit` or `metadata_csum`. It writes the kernel
+and initramfs as non-sparse files. Syslinux 6.04 reported an I/O error
+loading a sparse initramfs populated by `mke2fs -d`. The same bytes
+booted after a sequential copy. The GRUB fixture embeds a contiguous core
+image directly. Both tests then boot from disk via SeaBIOS, inspect the
+live table with Awaken, and mount the expected root read-only. Look for
+`BIOS-mbr-PASS` and `BIOS-gpt-PASS`. This checks the boot path through
+the fixture initramfs. It does not install a full Gentoo system.
 
 ### Boot a Gentoo stage3 in the guest
 

@@ -26,11 +26,15 @@ func (c Choices) Volume() string {
 // A budget for an empty disk, never instructions to overwrite an existing table.
 // Count whole MiB from the start and keep space at both ends for GPT.
 type Partition struct {
-	Role  string `json:"role"`
-	Start int64  `json:"start_mib"`
-	Size  int64  `json:"size_mib"`
+	Active     bool   `json:"active,omitempty"`
+	LegacyBIOS bool   `json:"legacy_bios_bootable,omitempty"`
+	Type       string `json:"type"`
+	Role       string `json:"role"`
+	Start      int64  `json:"start_mib"`
+	Size       int64  `json:"size_mib"`
 }
 type Layout struct {
+	Table      string      `json:"table"`
 	Disk       int64       `json:"disk_mib"`
 	Partitions []Partition `json:"partitions"`
 	Encryption int64       `json:"luks_budget_mib"`
@@ -70,19 +74,42 @@ func (c Choices) Layout(disk, root string) (Layout, error) {
 	if err != nil {
 		return l, fmt.Errorf("disk size: %w", err)
 	}
+	l.Table = c.TableType()
+	if l.Table == "mbr" && size > 2<<20 {
+		return Layout{}, errors.New("MBR planning supports disks up to 2 TiB with 512-byte sectors. Choose GPT for a larger disk")
+	}
 	l.Disk = size
 	start := int64(1)
-	add := func(role string, size int64) {
-		l.Partitions = append(l.Partitions, Partition{role, start, size})
+	add := func(role, kind string, size int64) {
+		l.Partitions = append(l.Partitions, Partition{Role: role, Start: start, Size: size, Type: kind})
 		start += size
 	}
 	switch c.Loader {
 	case "grub-efi":
-		add("EFI /boot/efi (FAT32)", 512)
+		add("EFI /boot/efi (FAT32)", "efi-system", 512)
 	case "grub-bios":
-		add("BIOS boot (unformatted)", 2)
+		if l.Table == "gpt" {
+			add("BIOS boot (unformatted)", "bios-boot", 2)
+		}
 	}
-	add("/boot (ext4)", 2048)
+	bootType, dataType := "linux-filesystem", "linux-filesystem"
+	if c.Encrypted() {
+		dataType = "linux-luks"
+	} else if c.HasLVM() {
+		dataType = "linux-lvm"
+	}
+	if l.Table == "mbr" {
+		bootType, dataType = "0x83", "0x83"
+		if !c.Encrypted() && c.HasLVM() {
+			dataType = "0x8e"
+		}
+	}
+	add("/boot (ext4)", bootType, 2048)
+	if c.Loader == "extlinux" {
+		boot := &l.Partitions[len(l.Partitions)-1]
+		boot.Active = l.Table == "mbr"
+		boot.LegacyBIOS = l.Table == "gpt"
+	}
 	data := size - start - 1
 	if c.Encrypted() {
 		l.Encryption = 32
@@ -99,7 +126,7 @@ func (c Choices) Layout(disk, root string) (Layout, error) {
 	if usable < minRoot {
 		return Layout{}, errors.New("this layout budgets at least 4 GiB for root. Increase the disk size or plan a smaller installation manually")
 	}
-	add("Data ("+c.Storage+")", data)
+	add("Data ("+c.Storage+")", dataType, data)
 	l.Root = usable
 	if c.HasLVM() {
 		// Keep about 15% free by default, rounded to whole 4 MiB extents.

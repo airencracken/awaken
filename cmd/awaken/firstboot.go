@@ -19,6 +19,7 @@ const bootUsage = `awaken first-boot [--json | --tui]
   --storage luks-lvm | luks | lvm | plain
   --fs xfs | ext4 | btrfs
   --loader grub-efi | grub-bios | extlinux
+  --table gpt | mbr   (MBR planning requires a legacy BIOS loader)
   --session console | x-elogind | x-no-elogind
   --kernel binary | custom
   --initramfs maize | dracut | genkernel  (custom only, default maize)
@@ -47,6 +48,7 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 	var c plan.Choices
 	fs.StringVar(&c.Storage, "storage", plan.Storage[0], "root storage stack")
 	fs.StringVar(&c.FS, "fs", plan.Filesystems[0], "root filesystem")
+	fs.StringVar(&c.Table, "table", "gpt", "partition table")
 	fs.StringVar(&c.Loader, "loader", plan.Loaders[0], "bootloader")
 	fs.StringVar(&c.Session, "session", plan.Sessions[0], "session after first login")
 	fs.StringVar(&c.Initramfs, "initramfs", "", "custom kernel initramfs generator")
@@ -64,7 +66,7 @@ func firstBoot(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if fs.NArg() != 0 || *js && *ui {
+	if c.Table == "" || fs.NArg() != 0 || *js && *ui {
 		fs.Usage()
 		return 2
 	}
@@ -139,7 +141,7 @@ func renderBoot(p plan.FirstBoot, page int) string {
 		}
 	}
 	if page == 0 || page == 1 {
-		fmt.Fprintf(&b, "\nStorage  |  %s  |  %s\n", p.Choices.Storage, p.Choices.Loader)
+		fmt.Fprintf(&b, "\nStorage  |  %s  |  %s\n", p.Choices.Storage, p.Choices.Loader+" / "+p.Choices.Table)
 		lines(p.Boot)
 		fmt.Fprintln(&b, "  "+strings.Join(p.Layers, " -> "))
 		fmt.Fprintln(&b, "  Confirm firmware mode, Secure Boot policy, disk identity, and backups.")

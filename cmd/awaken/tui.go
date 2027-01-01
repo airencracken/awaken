@@ -54,6 +54,15 @@ func (s *screen) cycle(key string) {
 		c.FS = next(c.FS, plan.Filesystems)
 	case "b":
 		c.Loader = next(c.Loader, plan.Loaders)
+		if c.Loader == "grub-efi" {
+			c.Table = "gpt"
+		}
+	case "t":
+		if c.Loader == "grub-efi" {
+			s.notice = "Press b to choose a BIOS loader before selecting MBR."
+			return
+		}
+		c.Table = next(c.TableType(), plan.Tables)
 	case "c":
 		if c.Kernel == "custom" {
 			s.customInitramfs = c.Initramfs
@@ -133,7 +142,7 @@ func (s *screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			s.page, s.offset = (s.page+1)%len(s.tabs()), 0
 		case "shift+tab", "left", "h":
 			s.page, s.offset = (s.page+len(s.tabs())-1)%len(s.tabs()), 0
-		case "s", "f", "b", "x", "c", "d":
+		case "s", "f", "b", "t", "x", "c", "d":
 			if s.boot != nil {
 				s.cycle(m.String())
 			}
@@ -189,10 +198,10 @@ func (s *screen) View() tea.View {
 		}
 	}
 	if s.boot != nil {
-		hint = "s storage  f fs  b loader  c kernel  x session  Tab views  j/k  q quit"
+		hint = "s storage  f fs  b loader  t table  c kernel  x session  Tab views  j/k  q quit"
 	}
 	if s.boot != nil && s.width < 78 {
-		hint = "s/f/b  c kernel  x session  Tab  j/k  q quit"
+		hint = "s/f/b  t table  c kernel  x session  Tab  j/k  q quit"
 	}
 	if s.boot != nil && s.page == 3 {
 		hint = "c kernel  w watch  e evidence  Tab views  j/k  q quit"
@@ -223,7 +232,7 @@ func (s *screen) View() tea.View {
 	}
 	if s.boot != nil {
 		c := s.boot.Choices
-		body = append(body, clip("  "+accent.Render(strings.Join([]string{c.Kernel, c.Initramfs, c.Storage, c.FS, c.Loader, c.Session}, "  |  "))))
+		body = append(body, clip("  "+accent.Render(strings.Join([]string{c.Kernel, c.Initramfs, c.Storage, c.FS, c.Loader, c.Table, c.Session}, "  |  "))))
 	} else {
 		body = append(body, "")
 	}

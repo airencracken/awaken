@@ -52,9 +52,46 @@ func TestProbeScreen(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Disks[0].Samples = map[string]diskSample{"8:16": {Formats: []string{"xfs"}, Nonzero: true}}
-	s := diskScreen{report: r, width: 90, height: 14, probe: true}
+	s := diskScreen{report: r, width: 90, height: 14, query: diskQuery{probe: true}}
 	view := s.View().Content
 	if !strings.Contains(view, "[probe: xfs]") || !strings.Contains(view, "cannot prove") {
 		t.Fatal(view)
+	}
+}
+
+func TestPartitionBrowser(t *testing.T) {
+	q := diskQuery{image: testMBRImage(t, 512), sector: 512}
+	r, err := q.scan(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := diskScreen{query: q, report: r, width: 96, height: 15}
+	key := func(k rune) { s.Update(tea.KeyPressMsg{Code: k}) }
+	key('j')
+	key('u')
+	if v := s.View().Content; !strings.Contains(v, "0x83") || !strings.Contains(v, "Sectors") {
+		t.Fatal(v)
+	}
+	key('G')
+	key('j')
+	if s.row != 2 {
+		t.Fatal(s.row)
+	}
+	key('p')
+	if s.tree {
+		t.Fatal("raw image has no device tree")
+	}
+	s.report.Disks[0].Image = false
+	s.report.Disks[0].Blockers = []string{"disk in use"}
+	if v := s.View().Content; !strings.Contains(v, "planning blocked") {
+		t.Fatal(v)
+	}
+	key('p')
+	if !s.tree {
+		t.Fatal("cannot inspect device tree")
+	}
+	s.Update(diskResult{err: errors.New("missing")})
+	if s.tree || !strings.Contains(s.View().Content, "missing") {
+		t.Fatal(s.View().Content)
 	}
 }

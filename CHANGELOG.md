@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Inspect GPT and MBR partitions, boot flags, and gaps on a selected
+  disk or raw image in text, JSON, or the interactive disk browser.
+- Plan GRUB BIOS and Extlinux on MBR or GPT, save the choice in a guide
+  profile, and rehearse both layouts on disposable SeaBIOS guests.
+
 - Create NoCloud login disks with the static Awaken binary. First boot
   checks the read-only device and FAT labels directly. The cloud rehearsal
   now verifies that conflicting labels keep SSH disabled.

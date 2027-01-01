@@ -135,3 +135,65 @@ func TestUnrecognizedDiskData(t *testing.T) {
 		}
 	}
 }
+
+func testMBRImage(t *testing.T, sector int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "test disk.raw")
+	b := make([]byte, sector*64)
+	b[446], b[450], b[454], b[458], b[510], b[511] = 128, 0x83, 8, 16, 85, 170
+	if err := os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDiskImageReview(t *testing.T) {
+	path := testMBRImage(t, 4096)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	check := func(rc int, args ...string) string {
+		t.Helper()
+		out.Reset()
+		diag.Reset()
+		if got := disks(t.Context(), args, &out, &diag); got != rc {
+			t.Fatalf("%v: got %d, want %d: %s", args, got, rc, diag.String())
+		}
+		return out.String()
+	}
+	got := check(0, "--image", path, "--sector-size", "4096")
+	for _, term := range []string{"Read-only", "MBR", "4096-byte", "64.0 KiB", "[active]", "possible boot code"} {
+		if !strings.Contains(got, term) {
+			t.Fatal(term, got)
+		}
+	}
+	var r diskReport
+	if err = json.Unmarshal([]byte(check(0, "--image", path, "--sector-size", "4096", "--json")), &r); err != nil || len(r.Disks) != 1 || !r.Disks[0].Image {
+		t.Fatal(err, r)
+	}
+	table := r.Disks[0].Table
+	if table == nil || table.Sectors != 64 || len(table.Gaps) != 2 || table.Gaps[1].First != 24 || table.Partitions[0].Last != 23 {
+		t.Fatal(table)
+	}
+	check(2, "--image", "")
+	check(2, "--image", path, "--disk", "/dev/vda")
+	check(2, "--image", path, "--probe")
+	check(2, "--image", path, "--sector-size", "0")
+	check(2, "--sector-size", "512")
+	if err = os.Symlink(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "--image", path+".link")
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
+		t.Fatal("image changed", err)
+	}
+	before[458] = 100
+	if err = os.WriteFile(path, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(check(1, "--image", path, "--sector-size", "4096", "--json"), "awaken.disks-error/v1") {
+		t.Fatal(out.String())
+	}
+}

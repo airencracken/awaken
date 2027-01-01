@@ -29,6 +29,7 @@ type Profile struct {
 	LV        string `json:"lv,omitempty"`
 	FS        string `json:"filesystem"`
 	Subvol    string `json:"subvolume,omitempty"`
+	Table     string `json:"table,omitempty"`
 	Loader    string `json:"loader"`
 	Kernel    string `json:"kernel"`
 	Initramfs string `json:"initramfs"`
@@ -36,7 +37,7 @@ type Profile struct {
 }
 
 func (p Profile) Choices() plan.Choices {
-	return plan.Choices{Storage: p.Storage, LV: p.LV, FS: p.FS, Loader: p.Loader, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
+	return plan.Choices{Storage: p.Storage, LV: p.LV, FS: p.FS, Loader: p.Loader, Table: p.Table, Kernel: p.Kernel, Initramfs: p.Initramfs, Session: p.Session}
 }
 
 func (p Profile) NeedsKey() bool { return p.Login == "ssh" || p.Login == "console-ssh" }

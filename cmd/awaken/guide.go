@@ -21,7 +21,7 @@ const guideUsage = `awaken guide [--save NEW_FILE] [--tui]
 awaken guide --profile FILE [--edit | --json | --tui] [--save NEW_FILE]
 awaken guide --batch --hostname NAME --user LOGIN [--save NEW_FILE] [--json]
   [--storage luks-lvm|luks|lvm|plain] [--lv VG/LV] [--fs xfs|ext4|btrfs] [--subvol PATH]
-  [--loader grub-efi|grub-bios|extlinux] [--kernel binary|custom]
+  [--loader grub-efi|grub-bios|extlinux] [--table gpt|mbr] [--kernel binary|custom]
   [--initramfs maize|dracut|genkernel] [--network dhcp|offline]
   [--login console|ssh|console-ssh|nocloud] [--session console|x-elogind|x-no-elogind]
 
@@ -88,6 +88,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 	f.StringVar(&p.LV, "lv", "", "root volume group and logical volume")
 	f.StringVar(&p.FS, "fs", plan.Filesystems[0], "root filesystem")
 	f.StringVar(&p.Subvol, "subvol", "", "Btrfs subvolume")
+	f.StringVar(&p.Table, "table", "gpt", "partition table")
 	f.StringVar(&p.Loader, "loader", plan.Loaders[0], "boot loader")
 	f.StringVar(&p.Kernel, "kernel", plan.Kernels[0], "first kernel")
 	f.StringVar(&p.Initramfs, "initramfs", "", "generator")
@@ -98,7 +99,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		}
 		return 2
 	}
-	if f.NArg() != 0 || *ui && (*js || *batch) || *edit && (*profile == "" || *js || *batch) ||
+	if p.Table == "" || f.NArg() != 0 || *ui && (*js || *batch) || *edit && (*profile == "" || *js || *batch) ||
 		dest.Stage3 != "" && dest.Target == "" || dest.Stage3 == "" && dest.SHA512 != "" {
 		f.Usage()
 		return 2
@@ -120,7 +121,7 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 		var conflict string
 		f.Visit(func(opt *flag.Flag) {
 			switch opt.Name {
-			case "hostname", "user", "network", "login", "storage", "lv", "fs", "subvol", "loader", "kernel", "initramfs", "session":
+			case "hostname", "user", "network", "login", "storage", "lv", "fs", "subvol", "loader", "table", "kernel", "initramfs", "session":
 				conflict = opt.Name
 			}
 		})
@@ -128,6 +129,9 @@ func guide(ctx context.Context, args []string, in io.Reader, out, diag io.Writer
 			return fail(fmt.Errorf("--%s conflicts with --profile. Use --edit to change saved choices", conflict))
 		}
 		*p, err = stage.ReadProfile(*profile)
+		if *edit || *ui {
+			p.Table = p.Choices().TableType()
+		}
 	} else {
 		if p.LV == "" {
 			p.LV = p.Choices().Volume()
@@ -319,7 +323,7 @@ func (r *guideReport) buildSteps(file, target string) {
 			check = append(check, "--profile", file)
 		} else {
 			check = append(check, "--batch", "--hostname", p.Hostname, "--user", p.User, "--storage", p.Storage, "--fs", p.FS,
-				"--loader", p.Loader, "--kernel", p.Kernel, "--initramfs", p.Initramfs, "--network", p.Network, "--login", p.Login, "--session", p.Session)
+				"--loader", p.Loader, "--table", p.Choices().TableType(), "--kernel", p.Kernel, "--initramfs", p.Initramfs, "--network", p.Network, "--login", p.Login, "--session", p.Session)
 			if p.LV != "" {
 				check = append(check, "--lv", p.LV)
 			}

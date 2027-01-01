@@ -209,3 +209,23 @@ func TestGuideSeparatesHeaderAndFilesystem(t *testing.T) {
 		}
 	}
 }
+
+func TestGuideBIOSProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.json")
+	askGuide(t, 0, "", "--batch", "--hostname", "guest", "--user", "tester", "--loader", "extlinux", "--table", "mbr", "--disk-size", "16GiB", "--save", path, "--json")
+	p, err := stage.ReadProfile(path)
+	if err != nil || p.Table != "mbr" || p.Loader != "extlinux" {
+		t.Fatal(p, err)
+	}
+	var r guideReport
+	got := askGuide(t, 0, "", "--profile", path, "--disk-size", "32GiB", "--json")
+	if !strings.Contains(got, "non-sparse") {
+		t.Fatal("missing Extlinux boot file guidance")
+	}
+	if err = json.Unmarshal([]byte(got), &r); err != nil || r.Layout == nil || r.Layout.Table != "mbr" || !r.Layout.Partitions[0].Active {
+		t.Fatal(got, err)
+	}
+	askGuide(t, 1, "", "--profile", path, "--table", "gpt", "--json")
+	askGuide(t, 1, "", "--batch", "--hostname", "guest", "--user", "tester", "--table", "mbr", "--json")
+	askGuide(t, 2, "", "--table=")
+}

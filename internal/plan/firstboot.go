@@ -24,6 +24,7 @@ type Choices struct {
 	Storage          string `json:"storage"`
 	LV               string `json:"logical_volume,omitempty"`
 	FS               string `json:"filesystem"`
+	Table            string `json:"table,omitempty"`
 	Loader           string `json:"loader"`
 	Session          string `json:"session"`
 }
@@ -32,6 +33,7 @@ var (
 	Kernels     = []string{"binary", "custom"}
 	Storage     = []string{"luks-lvm", "luks", "lvm", "plain"}
 	Filesystems = []string{"xfs", "ext4", "btrfs"}
+	Tables      = []string{"gpt", "mbr"}
 	Loaders     = []string{"grub-efi", "grub-bios", "extlinux"}
 	Sessions    = []string{"console", "x-elogind", "x-no-elogind"}
 )
@@ -55,6 +57,14 @@ func Initramfs(kernel, selection string) (string, error) {
 	}
 }
 
+// Existing profiles predate table selection and always planned GPT.
+func (c Choices) TableType() string {
+	if c.Table == "" {
+		return "gpt"
+	}
+	return c.Table
+}
+
 func (c Choices) Validate() error {
 	for _, path := range []string{c.Tree, c.WatchLog, c.ReferenceModules, c.Fragment} {
 		if strings.IndexFunc(path, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
@@ -66,11 +76,14 @@ func (c Choices) Validate() error {
 		allowed     []string
 	}{
 		{"kernel", c.Kernel, Kernels}, {"storage", c.Storage, Storage}, {"fs", c.FS, Filesystems},
-		{"loader", c.Loader, Loaders}, {"session", c.Session, Sessions},
+		{"loader", c.Loader, Loaders}, {"table", c.TableType(), Tables}, {"session", c.Session, Sessions},
 	} {
 		if !slices.Contains(option.allowed, option.value) {
 			return fmt.Errorf("--%s expects %s", option.name, strings.Join(option.allowed, " or "))
 		}
+	}
+	if c.Table == "mbr" && c.Loader == "grub-efi" {
+		return fmt.Errorf("choose --table gpt for the GRUB UEFI installer, or use --loader grub-bios or extlinux for legacy BIOS")
 	}
 	if c.LV != "" && (!c.HasLVM() || !volumeName.MatchString(c.LV)) {
 		return fmt.Errorf("use --lv VG/LV with lvm or luks-lvm storage. Start each name with a letter or digit and use letters, digits, '.', '_', '+', or '-'")
@@ -196,9 +209,10 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 	if err := c.Validate(); err != nil {
 		return FirstBoot{}, err
 	}
+	c.Table = c.TableType()
 	c.Initramfs, _ = Initramfs(c.Kernel, c.Initramfs) // Validated above.
 	p := FirstBoot{Schema: "awaken.first-boot/v1", ReadOnly: true, Baseline: "amd64 OpenRC stage3", Choices: c,
-		Config: k.path, Layers: []string{"GPT data partition"}, Firmware: preview("sys-kernel/linux-firmware")}
+		Config: k.path, Layers: []string{strings.ToUpper(c.Table) + " data partition"}, Firmware: preview("sys-kernel/linux-firmware")}
 	crypt := c.Encrypted()
 	lvm := c.HasLVM()
 	// A driver for a separate boot partition can load from the real
@@ -230,7 +244,11 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 	}
 	check("CONFIG_X86_64", "amd64 kernel", "")
 	check("CONFIG_BLK_DEV_INITRD", "load the initramfs", "")
-	check("CONFIG_EFI_PARTITION", "read GPT partitions", "")
+	if c.Table == "mbr" {
+		check("CONFIG_MSDOS_PARTITION", "read MBR partitions", "")
+	} else {
+		check("CONFIG_EFI_PARTITION", "read GPT partitions", "")
+	}
 	check("CONFIG_DEVTMPFS", "device nodes during early boot", "")
 	if c.FS == "ext4" {
 		check("CONFIG_EXT4_FS", "mount root and /boot", early)
@@ -246,11 +264,20 @@ func FirstBootPlan(c Choices, k KernelConfig) (FirstBoot, error) {
 		check("CONFIG_EFI", "UEFI runtime support", "")
 		check("CONFIG_VFAT_FS", "mount the EFI System Partition", late)
 	case "grub-bios":
-		p.Boot = append(p.Boot, "Unformatted BIOS boot partition for GRUB on GPT")
+		if c.Table == "mbr" {
+			p.Boot = append(p.Boot, "Keep the gap before the first partition at 1 MiB for GRUB's core image. Install GRUB for i386-pc on the whole disk.")
+		} else {
+			p.Boot = append(p.Boot, "Unformatted BIOS boot partition for GRUB on GPT (bios_grub)")
+		}
 		p.Use = append(p.Use, "sys-boot/grub grub_platforms_pc")
 		p.Preview = preview("sys-boot/grub[grub_platforms_pc]")
 	case "extlinux":
-		p.Boot = append(p.Boot, "Legacy BIOS with GPT boot code and the legacy boot flag on /boot")
+		if c.Table == "mbr" {
+			p.Boot = append(p.Boot, "Legacy BIOS with mbr.bin. Mark only the primary /boot partition active.")
+		} else {
+			p.Boot = append(p.Boot, "Legacy BIOS with GPT boot code (gptmbr.bin) and the legacy boot flag on /boot")
+		}
+		p.Boot = append(p.Boot, "Use non-sparse kernel and initramfs files on /boot. Verify that Extlinux can read both before retiring a working boot entry.")
 		p.Use = append(p.Use, "sys-boot/syslinux bios")
 		p.Preview = preview("sys-boot/syslinux[bios]")
 	}

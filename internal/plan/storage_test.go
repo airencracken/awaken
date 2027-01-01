@@ -76,3 +76,44 @@ func TestStorageBounds(t *testing.T) {
 		t.Fatal("root size accepted without LVM")
 	}
 }
+
+func TestLegacyTables(t *testing.T) {
+	c := Choices{Kernel: "binary", FS: "ext4", Session: "console", Storage: "plain", Loader: "grub-bios"}
+	k := KernelConfig{values: map[string]string{"CONFIG_X86_64": "y", "CONFIG_BLK_DEV_INITRD": "y", "CONFIG_DEVTMPFS": "y", "CONFIG_EXT4_FS": "y", "CONFIG_MSDOS_PARTITION": "y"}}
+	l, err := c.Layout("3TiB", "auto")
+	if err != nil || l.Table != "gpt" || len(l.Partitions) != 3 || l.Partitions[0].Type != "bios-boot" || l.Partitions[1].Start != 3 {
+		t.Fatal(l, err)
+	}
+	if p, err := FirstBootPlan(c, k); err != nil || !p.Blocked {
+		t.Fatal("kernel lacks GPT support", p, err)
+	}
+	c.Table = "mbr"
+	if p, err := FirstBootPlan(c, k); err != nil || p.Blocked {
+		t.Fatal(p, err)
+	}
+	l, err = c.Layout("2TiB", "auto")
+	if err != nil || len(l.Partitions) != 2 || l.Partitions[0].Start != 1 || l.Partitions[0].Active || l.Partitions[1].Type != "0x83" {
+		t.Fatal(l, err)
+	}
+	if _, err = c.Layout("2097153MiB", "auto"); err == nil {
+		t.Fatal("accepted oversized MBR")
+	}
+	c.Storage = "lvm"
+	c.Loader = "extlinux"
+	l, err = c.Layout("16GiB", "auto")
+	if err != nil || !l.Partitions[0].Active || l.Partitions[0].LegacyBIOS || l.Partitions[1].Type != "0x8e" {
+		t.Fatal(l, err)
+	}
+	c.Table = "gpt"
+	l, err = c.Layout("16GiB", "auto")
+	if err != nil || l.Partitions[0].Active || !l.Partitions[0].LegacyBIOS || l.Partitions[1].LegacyBIOS {
+		t.Fatal(l, err)
+	}
+	c.Loader = "grub-efi"
+	for _, table := range []string{"mbr", "dos", "hybrid"} {
+		c.Table = table
+		if _, err = c.Layout("8GiB", "auto"); err == nil {
+			t.Fatal("accepted", table)
+		}
+	}
+}

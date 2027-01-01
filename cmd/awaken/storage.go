@@ -24,7 +24,7 @@ func (r guideReport) prepareStorage(s *guideStep) {
 	c := r.Boot.Choices
 	if r.Stack != nil {
 		s.Title = "Check mounted storage"
-		s.Advice = []string{"The mounted root matches the requested layers. Leave the existing filesystems intact.", strings.Join(r.Boot.Layers, " -> ")}
+		s.Advice = []string{"Root mappings checked. Leave the existing filesystems intact.", "Planned layout  " + strings.Join(r.Boot.Layers, " -> "), "Verify the partition table and boot flags separately with awaken disks --disk /dev/NAME --probe."}
 		if id := r.Stack.LUKSUUID; id != "" {
 			s.Advice = append(s.Advice, "Outer LUKS UUID  "+id)
 		}
@@ -40,9 +40,15 @@ func (r guideReport) prepareStorage(s *guideStep) {
 	}
 	s.Advice = append(s.Advice, r.Boot.Boot...)
 	if l := r.Layout; l != nil {
-		s.Advice = append(s.Advice, fmt.Sprintf("Empty GPT disk estimate  |  %d MiB  |  1 MiB reserved at each end", l.Disk))
+		s.Advice = append(s.Advice, fmt.Sprintf("Empty %s disk estimate  |  %d MiB  |  1 MiB reserved at each end", strings.ToUpper(l.Table), l.Disk))
 		for i, part := range l.Partitions {
-			s.Advice = append(s.Advice, fmt.Sprintf("  %d  %-24s %8d MiB  at %d MiB", i+1, part.Role, part.Size, part.Start))
+			if part.Active {
+				part.Type += " [active]"
+			}
+			if part.LegacyBIOS {
+				part.Type += " [legacy BIOS bootable]"
+			}
+			s.Advice = append(s.Advice, fmt.Sprintf("  %d  %-24s %8d MiB  at %d MiB  %s", i+1, part.Role, part.Size, part.Start, part.Type))
 		}
 		if l.Encryption+l.Metadata > 0 {
 			s.Advice = append(s.Advice, fmt.Sprintf("  Allow %d MiB for LUKS and %d MiB for PV metadata and alignment.", l.Encryption, l.Metadata))

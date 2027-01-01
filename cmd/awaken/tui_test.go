@@ -48,6 +48,16 @@ func TestBootChoices(t *testing.T) {
 	if got := s.View().Content; strings.Contains(got, "lvm2") || strings.Contains(got, "xfsprogs") || !strings.Contains(got, "grub_platforms_pc") {
 		t.Fatal(got)
 	}
+	key('t')
+	if s.boot.Choices.Table != "mbr" {
+		t.Fatal(s.View().Content)
+	}
+	key('b')
+	key('b')
+	if s.boot.Choices.Loader != "grub-efi" || s.boot.Choices.Table != "gpt" {
+		t.Fatal(s.View().Content)
+	}
+	key('b')
 	s.Update(tea.WindowSizeMsg{Width: 1, Height: 1})
 	key('s')
 	s.View()

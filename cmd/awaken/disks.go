@@ -2,25 +2,31 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/airencracken/gentooling/storage"
 )
 
 const diskUsage = `awaken disks [--disk /dev/NAME [--probe]] [--json | --tui]
 
+awaken disks --image FILE [--sector-size 512|4096] [--json | --tui]
+
 Review whole disks, partitions, active mappings, mountpoints and swap.
 By default only metadata is read. Cached signatures can be missing or stale.
---probe reads the selected disk and its partitions read-only, up to 72 KiB
-each. Empty samples cannot rule out existing data.
+--probe samples up to 72 KiB per disk and direct partition. It also checks
+GPT or MBR metadata. Empty samples cannot rule out existing data.
+--image checks a raw disk image offline. Logical sectors default to 512 bytes.
 Use guide --disk /dev/NAME for a capacity estimate on an unused disk.
 `
 
@@ -35,10 +41,12 @@ type diskSample struct {
 }
 
 type diskView struct {
-	Samples  map[string]diskSample `json:"samples,omitempty"`
-	Path     string                `json:"path"`
-	Layers   []storage.Layer       `json:"layers"`
-	Blockers []string              `json:"blockers"`
+	Table    *storage.PartitionTable `json:"partition_table,omitempty"`
+	Image    bool                    `json:"image,omitempty"`
+	Samples  map[string]diskSample   `json:"samples,omitempty"`
+	Path     string                  `json:"path"`
+	Layers   []storage.Layer         `json:"layers"`
+	Blockers []string                `json:"blockers"`
 }
 
 func reviewDisks(inv storage.Inventory, selected string) (diskReport, error) {
@@ -104,6 +112,40 @@ func probeDisk(r *diskReport, read func(string, *storage.Block) (storage.ProbeRe
 	return nil
 }
 
+type diskQuery struct {
+	path, image string
+	sector      int64
+	probe       bool
+}
+
+func (q diskQuery) scan(ctx context.Context) (diskReport, error) {
+	if q.image == "" {
+		return scanDisks(ctx, q.path, q.probe)
+	}
+	fi, err := os.Lstat(q.image)
+	if err != nil {
+		return diskReport{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return diskReport{}, errors.New("choose a regular raw image file")
+	}
+	f, err := os.OpenFile(q.image, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return diskReport{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !os.SameFile(st, fi) || st.Size() != fi.Size() {
+		return diskReport{}, errors.New("image changed before inspection")
+	}
+	table, err := storage.ReadPartitionTable(f, st.Size(), q.sector)
+	if err != nil {
+		return diskReport{}, err
+	}
+	v := diskView{Path: q.image, Image: true, Table: &table, Layers: []storage.Layer{}, Blockers: []string{}}
+	return diskReport{Schema: "awaken.disks/v1", Disks: []diskView{v}, Warnings: []string{}}, nil
+}
+
 func scanDisks(ctx context.Context, selected string, probe bool) (diskReport, error) {
 	inv, err := storage.Live(ctx)
 	if err != nil {
@@ -117,6 +159,15 @@ func scanDisks(ctx context.Context, selected string, probe bool) (diskReport, er
 		if err = probeDisk(&r, storage.ProbeDevice); err != nil {
 			return diskReport{}, err
 		}
+		v := &r.Disks[0]
+		s := v.Samples[v.Layers[0].Device]
+		if slices.Contains(s.Formats, "gpt") || slices.Contains(s.Formats, "mbr") {
+			table, err := storage.ReadDeviceTable(v.Layers[0].Block)
+			if err != nil {
+				return diskReport{}, fmt.Errorf("cannot verify the partition table on %s: %w. Keep the disk intact", safe(selected), err)
+			}
+			v.Table = &table
+		}
 	}
 	return r, err
 }
@@ -127,14 +178,96 @@ func safe(value string) string {
 	return q[1 : len(q)-1]
 }
 func diskSize(bytes uint64) string {
+	if bytes < 1<<20 {
+		return fmt.Sprintf("%.1f KiB", float64(bytes)/1024)
+	}
 	if bytes < 1<<30 {
 		return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
 	}
 	return fmt.Sprintf("%.2f GiB", float64(bytes)/(1<<30))
 }
 
+// A zero partition number represents a top-level gap.
+func tableRows(t *storage.PartitionTable) []storage.Partition {
+	rows := slices.Clone(t.Partitions)
+	for _, g := range t.Gaps {
+		rows = append(rows, storage.Partition{First: g.First, Last: g.Last})
+	}
+	slices.SortFunc(rows, func(a, b storage.Partition) int { return cmp.Compare(a.First, b.First) })
+	return rows
+}
+
+func partitionKind(p storage.Partition) string {
+	if p.Number == 0 {
+		if p.First == 1 {
+			return "Gap (possible boot code)"
+		}
+		return "Gap"
+	}
+	kind := p.Type
+	switch kind {
+	case "0x83", "0fc63daf-8483-4772-8e79-3d69d8477de4":
+		kind = "Linux"
+	case "0x8e", "e6d6d379-f507-44c2-a23c-238f2a3df928":
+		kind = "Linux LVM"
+	case "0x05", "0x0f", "0x85":
+		kind = "Extended container"
+	case "0x82", "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f":
+		kind = "Linux swap"
+	case "21686148-6449-6e6f-744e-656564454649":
+		kind = "BIOS boot"
+	case "0xef", "c12a7328-f81f-11d2-ba4b-00a0c93ec93b":
+		kind = "EFI system"
+	case "ca7d7ccb-63ed-4c53-861c-1742536059cc":
+		kind = "Linux LUKS"
+	}
+	if p.Active {
+		kind += "  [active]"
+	}
+	if p.LegacyBIOS {
+		kind += "  [legacy BIOS]"
+	}
+	return kind
+}
+
+func tableRow(p storage.Partition, sector int64, sectors bool) string {
+	number := "-"
+	if p.Number != 0 {
+		number = strconv.Itoa(p.Number)
+	}
+	count := p.Last - p.First + 1
+	size := diskSize(count * uint64(sector))
+	if sectors {
+		size = fmt.Sprintf("%d", count)
+	}
+	return fmt.Sprintf("%3s  %12d  %12d  %12s  %s", number, p.First, p.Last, size, partitionKind(p))
+}
+
+func tableHeader(t *storage.PartitionTable, sectors bool) string {
+	unit := "Size"
+	if sectors {
+		unit = "Sectors"
+	}
+	return fmt.Sprintf("%s  |  %s  |  %d-byte sectors\n%3s  %12s  %12s  %12s  Type / flags", strings.ToUpper(t.Format), diskSize(t.Sectors*uint64(t.SectorSize)), t.SectorSize, "#", "First LBA", "Last LBA", unit)
+}
+
+func tableText(t *storage.PartitionTable) string {
+	var b strings.Builder
+	fmt.Fprintln(&b, tableHeader(t, false))
+	for _, p := range tableRows(t) {
+		fmt.Fprintln(&b, tableRow(p, t.SectorSize, false))
+	}
+	if len(t.Gaps) > 0 {
+		b.WriteString("Gaps can contain boot code or existing data.\n")
+	}
+	return b.String()
+}
+
 func (v diskView) text() string {
 	var s strings.Builder
+	if v.Image {
+		return safe(v.Path) + "\n" + tableText(v.Table)
+	}
 	for i, b := range v.Layers {
 		if i == 0 {
 			fmt.Fprintf(&s, "%s  |  %s", safe(v.Path), diskSize(b.Bytes))
@@ -184,6 +317,9 @@ func (v diskView) text() string {
 		}
 		s.WriteByte('\n')
 	}
+	if v.Table != nil {
+		s.WriteString(tableText(v.Table))
+	}
 	if len(v.Blockers) > 0 {
 		s.WriteString("  Keep intact. Whole-disk planning blocked.\n")
 	} else {
@@ -194,6 +330,9 @@ func (v diskView) text() string {
 
 func (r diskReport) text() string {
 	var s strings.Builder
+	if len(r.Disks) == 1 && r.Disks[0].Image {
+		return "Raw disk image  |  Read-only\n" + r.Disks[0].text()
+	}
 	s.WriteString("Storage  |  Read-only  |  Cached filesystem types may be missing or stale.\n")
 	for _, w := range r.Warnings {
 		fmt.Fprintln(&s, safe(w))
@@ -211,6 +350,8 @@ func disks(ctx context.Context, args []string, out, diag io.Writer) int {
 	f := flag.NewFlagSet("disks", flag.ContinueOnError)
 	f.SetOutput(diag)
 	f.Usage = func() { fmt.Fprint(diag, diskUsage) }
+	image := f.String("image", "", "raw disk image")
+	sector := f.Int64("sector-size", 512, "logical sector size of image")
 	selected := f.String("disk", "", "whole device")
 	probe := f.Bool("probe", false, "read selected storage signatures")
 	js := f.Bool("json", false, "JSON inventory")
@@ -221,11 +362,16 @@ func disks(ctx context.Context, args []string, out, diag io.Writer) int {
 		}
 		return 2
 	}
-	if f.NArg() != 0 || *probe && *selected == "" || *js && *ui {
+	given := map[string]bool{}
+	f.Visit(func(opt *flag.Flag) { given[opt.Name] = true })
+	if given["image"] && (*image == "" || given["disk"] || *probe) ||
+		given["sector-size"] && (*image == "" || *sector != 512 && *sector != 4096) ||
+		f.NArg() != 0 || (given["disk"] || *probe) && *selected == "" || *js && *ui {
 		f.Usage()
 		return 2
 	}
-	r, err := scanDisks(ctx, *selected, *probe)
+	q := diskQuery{path: *selected, image: *image, sector: *sector, probe: *probe}
+	r, err := q.scan(ctx)
 	if err != nil {
 		if *js {
 			_ = json.NewEncoder(out).Encode(map[string]string{"schema": "awaken.disks-error/v1", "error": err.Error()})
@@ -233,7 +379,7 @@ func disks(ctx context.Context, args []string, out, diag io.Writer) int {
 	} else if *js {
 		err = json.NewEncoder(out).Encode(r)
 	} else if *ui {
-		err = interactiveDisks(ctx, r, *selected, *probe, out)
+		err = interactiveDisks(ctx, r, q, out)
 	} else {
 		_, err = io.WriteString(out, r.text())
 	}

@@ -40,6 +40,9 @@ func (w *interview) questions() []question {
 		q = append(q, question{"Root subvolume", "Enter a relative path like @/root or leave empty for the filesystem root. Use - to clear.", "Disks", &p.Subvol, nil})
 	}
 	q = append(q, question{"Bootloader", "Choose grub-efi for Awaken installation on UEFI. Legacy BIOS choices produce a plan for manual installation.", "Bootloader", &p.Loader, plan.Loaders})
+	if p.Loader != "grub-efi" {
+		q = append(q, question{"Partition table", "GPT supports large disks. MBR is for legacy BIOS disks up to 2 TiB with 512-byte sectors.", "Disks", &p.Table, plan.Tables})
+	}
 	if p.Choices().HasLVM() {
 		q = append(q, question{"Root logical volume", "Choose VG/LV, for example kestrel/root. Check existing group names with vgs to avoid collisions.", "Disks", &p.LV, nil})
 		if w.disk != "" {
@@ -81,6 +84,9 @@ func (w *interview) answer(value string) error {
 		value = ""
 	}
 	*q.value = value
+	if q.value == &p.Loader && p.Loader == "grub-efi" {
+		p.Table = "gpt"
+	}
 	if q.value == &p.Storage {
 		p.LV = p.Choices().Volume()
 		if p.LV == "" {
@@ -120,7 +126,7 @@ func (w *interview) summary() string {
 		storage += " " + p.Choices().Volume()
 	}
 	return fmt.Sprintf("%s@%s  |  %s  |  %s\n%s  |  %s  |  %s\n%s kernel  |  %s  |  %s after login",
-		p.User, p.Hostname, p.Network, p.Login, storage, fs, p.Loader, p.Kernel, p.Initramfs, p.Session)
+		p.User, p.Hostname, p.Network, p.Login, storage, fs, p.Loader+" / "+p.Choices().TableType(), p.Kernel, p.Initramfs, p.Session)
 }
 
 func (w *interview) prompt(in io.Reader, out io.Writer) (bool, error) {
