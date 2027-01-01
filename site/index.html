@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<meta name="description" content="Plan a Gentoo installation or restore. Check the mounted destination before you write a single file.">
+	<meta name="description" content="Plan a Gentoo installation, rehearse a bootable image in QEMU, or check a mounted destination before restoring a backup.">
 	<title>Awaken — Bring Gentoo to life</title>
 	<link rel="icon" href="mark.svg">
 	<script src="theme.js"></script>
@@ -20,10 +20,10 @@
 <main id="main">
 	<section class="wrap hero">
 		<div>
-			<span class="badge">Developer preview · v0.0.1</span>
+			<span class="badge">Developer preview · v0.1.0</span>
 			<h1>Bring Gentoo<br><em>to life.</em></h1>
-			<p>Planning a fresh install or bringing back an old system? Check where your files would land, spot nested mounts, and catch a missing disk before you write.</p>
-			<div class="actions"><a class="primary" href="#review">Try a plan <span aria-hidden="true">→</span></a><a href="#start">Build from source</a></div>
+			<p>Choose storage, a kernel, and OpenRC or systemd. Rehearse the installation on a disposable disk image, or check a mounted destination before you restore a backup.</p>
+			<div class="actions"><a class="primary" href="#review">Try a plan <span aria-hidden="true">→</span></a><a href="#start">Start the guide</a></div>
 		</div>
 		<img src="dawn.svg" width="620" height="430" alt="">
 	</section>
@@ -50,13 +50,21 @@
 		</div>
 	</section>
 	<section id="start" class="wrap split">
-		<div><h2>Start with a mount.</h2><p><a href="https://github.com/airencracken/awaken/releases/tag/v0.0.1">Download the Linux amd64 preview</a> or build on Linux with Go 1.26 or newer and Make. Choose an already mounted destination. Run the check as a user who can read that directory.</p><p>Add <code>--stage3</code> for a fresh install or <code>--stage4</code> for a backup. Supply the file and a trusted <code>--sha512</code> digest to review the archive. Awaken cannot partition, format, extract files, or change a boot entry.</p></div>
-		<div><pre><code>git clone --depth 1 --branch v0.0.1 https://github.com/airencracken/awaken.git
+		<div>
+			<h2>Plan your first boot.</h2>
+			<p><a href="https://github.com/airencracken/awaken/releases/tag/v0.1.0">Download the Linux amd64 preview</a> or build with Go 1.26 or newer, Git, and Make. Start with the guided interview. Saving a profile leaves your disks untouched.</p>
+			<p>Try the storage preview for XFS on LVM inside LUKS. The example needs no root access or passphrase. To rehearse a complete UEFI boot, follow the <a href="https://github.com/airencracken/awaken/blob/v0.1.0/README.md#build-a-gentoo-system-image">system image guide</a>.</p>
+			<p>For a restore, mount the intended destination first and run <code>awaken plan --target /mnt/gentoo</code> to check for unexpected mounts.</p>
+		</div>
+		<div><pre><code>git clone --depth 1 --branch v0.1.0 https://github.com/airencracken/awaken.git
 cd awaken
 make build tui
-bin/awaken plan --target /mnt/gentoo
-bin/awaken-tui plan --target /mnt/gentoo --tui</code></pre>
-		<p>Add <code>--json</code> to the plain command to read the same findings in a script. <a href="https://github.com/airencracken/awaken#readme">Read the guide ↗</a></p></div>
+bin/awaken-tui guide --tui --save ./laptop.json</code></pre>
+			<pre><code>bin/awaken provision --disk-size 16GiB \
+  --storage luks-lvm --lv kestrel/root \
+  --root-size 8GiB --fs xfs</code></pre>
+			<p>Use <code>bin/awaken guide</code> for the plain interview. Add <code>--json</code> to the storage preview for scripts.</p>
+		</div>
 	</section>
 	<section id="family" class="panel">
 		<div class="wrap"><h2>More Gentoo tools</h2><div class="tools">
