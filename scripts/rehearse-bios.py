@@ -133,16 +133,11 @@ def rehearse(args, d, fmt):
 	if layout["table"] != fmt or root != (2 if args.extlinux or fmt == "mbr" else 3):
 		raise ValueError("unexpected BIOS layout")
 	image = d / "disk.raw"
-	with image.open("xb") as f:
-		f.truncate(layout["disk_mib"] * MIB)
-	table = "label: " + ("dos" if fmt == "mbr" else "gpt") + "\n"
-	for p in parts:
-		kind = "21686148-6449-6e6f-744e-656564454649" if p["type"] == "bios-boot" else "L"
-		flags = ",bootable" if p.get("active") else ""
-		if p.get("legacy_bios_bootable"):
-			flags = ",attrs=LegacyBIOSBootable"
-		table += f"start={p['start_mib']*2048},size={p['size_mib']*2048},type={kind}{flags}\n"
-	run("sfdisk", "--quiet", "--no-reread", "--no-tell-kernel", image, input=table, text=True)
+	# Exercise the native writer. Let util-linux independently verify the
+	# table before making filesystems at offsets from the guide.
+	run(args.awaken, "partition", "--disk-size", "8GiB", "--storage", "plain",
+		"--loader", "extlinux" if args.extlinux else "grub-bios", "--table", fmt, "--output", image)
+	run("sfdisk", "--verify", image)
 	bootdir = d / "boot"
 	bootdir.mkdir()
 	shutil.copyfile(args.kernel, bootdir / "linux")

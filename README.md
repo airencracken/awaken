@@ -126,6 +126,51 @@ cannot complete the read. Use `--disk-size` for a hypothetical layout or
 mounts visible to the current process can be reported. Verify the physical
 device, its contents, and your backups independently.
 
+### Draft a partition table
+
+Try a blank disk or start with a guide layout. These previews need no
+root access. The first command opens an editor. The second shrinks the
+draft data partition to 4 GiB and uses the remaining space for swap.
+
+```sh
+bin/awaken-tui partition --disk-size 512GB --loader grub-efi --tui
+bin/awaken partition --disk-size 8GiB --table mbr --loader extlinux \
+  --storage plain --edit resize:2:4GiB --edit add:swap:rest --json
+```
+
+| Key | Action |
+| --- | --- |
+| j/k, g/G | Select a partition or gap, or jump to the first or last row |
+| n | Create in a gap. Enter `512MiB`, `2GiB@4GiB` for an explicit start, or leave blank to fill |
+| r, t | Resize from the same start, or change type with the arrow keys |
+| b, d | Toggle the boot flag, or delete after confirmation |
+| u, Ctrl+r | Undo or redo |
+| s, Enter, q | Toggle units, finish the draft, or cancel |
+
+The bar gives small partitions a visible marker. Use the sector columns
+for exact boundaries. The editor reserves at least 1 MiB at each end and
+shows only usable gaps. JSON includes the raw table gaps and a
+`preview_argv` array that reproduces the draft without writing. In the
+editor, finish to print the equivalent command.
+
+To create a new sparse file, add `--output`. CLI mode creates it immediately
+after validation. In the TUI press **w** to review and **y** to confirm.
+Choose a trusted directory that supports hard links. An existing destination
+is refused, including a symlink. An example with a blank GPT follows.
+
+```sh
+bin/awaken partition --disk-size 8GiB --edit add:efi:512MiB \
+  --edit add:linux:rest --output ./trial.raw
+bin/awaken disks --image ./trial.raw
+```
+
+Use `--sector-size 4096` on both commands for 4 KiB sectors. New images
+support 128 GPT slots or four primary MBR partitions. The writer reads
+back and verifies both the draft and its partition boundaries before
+publishing. **The image contains only partition metadata.** No boot code,
+filesystem, encryption, or volume group is created. Edits can invalidate a
+template's boot requirements. The editor never resizes existing data.
+
 ### Plan an encrypted laptop
 
 Try a layout before picking a real disk. The example assumes an empty
@@ -507,7 +552,8 @@ python3 scripts/rehearse-bios.py --awaken bin/awaken --kernel ./linux \
 ```
 
 Adjust paths to match the host. Add `--kvm` for acceleration. Each run
-creates disposable sparse 8 GiB disks from the guide's plain ext4 layout.
+uses `awaken partition` to create disposable sparse 8 GiB disks from
+the guide's plain ext4 layout. `sfdisk --verify` checks the resulting tables.
 The Extlinux fixture installs the boot sector inside a setup VM and uses
 ext4 `/boot` without `64bit` or `metadata_csum`. It writes the kernel
 and initramfs as non-sparse files. Syslinux 6.04 reported an I/O error

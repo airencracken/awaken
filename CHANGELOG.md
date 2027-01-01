@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Draft a partition table in the terminal or with repeatable CLI edits.
+  Undo changes, replay a JSON preview, or create a new verified raw image.
+  The SeaBIOS rehearsals now boot disks partitioned by Awaken.
+
 - Inspect GPT and MBR partitions, boot flags, and gaps on a selected
   disk or raw image in text, JSON, or the interactive disk browser.
 - Plan GRUB BIOS and Extlinux on MBR or GPT, save the choice in a guide

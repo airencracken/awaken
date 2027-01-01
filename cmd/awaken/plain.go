@@ -30,3 +30,7 @@ func interactiveDisks(context.Context, diskReport, diskQuery, io.Writer) error {
 func interactiveGuide(context.Context, *interview, io.Writer) (bool, error) {
 	return false, errors.New("use awaken guide without --tui or build with make tui")
 }
+
+func interactivePartition(context.Context, *partitionDraft, io.Writer) (bool, error) {
+	return false, errors.New("use awaken partition without --tui or build with make tui")
+}

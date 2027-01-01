@@ -47,11 +47,12 @@ type Layout struct {
 // SizeMiB rounds the input capacity down so a fractional MiB never
 // extends the proposed last partition past the end of the disk.
 func SizeMiB(s string) (int64, error) {
-	n, err := sizeBytes(s)
+	n, err := SizeBytes(s)
 	return n >> 20, err
 }
 
-func sizeBytes(s string) (int64, error) {
+// SizeBytes parses a positive capacity without rounding to whole MiB.
+func SizeBytes(s string) (int64, error) {
 	for unit, bytes := range map[string]int64{"MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40, "GB": 1e9, "TB": 1e12} {
 		v, ok := strings.CutSuffix(s, unit)
 		if !ok {
@@ -136,7 +137,7 @@ func (c Choices) Layout(disk, root string) (Layout, error) {
 		if !c.HasLVM() {
 			return Layout{}, errors.New("--root-size requires LVM. Without LVM the root spans the data area")
 		}
-		requested, err := sizeBytes(root)
+		requested, err := SizeBytes(root)
 		if err != nil {
 			return Layout{}, fmt.Errorf("root size: %w", err)
 		}
