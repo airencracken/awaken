@@ -20,6 +20,8 @@ const version = "0.1.0"
 const usage = `Awaken  |  Bring Gentoo to life
 
   awaken --version
+  awaken resume --target /mnt/gentoo [--running [--module-release RELEASE]] [--json | --tui]
+  awaken doctor --target /mnt/gentoo [--running [--module-release RELEASE]] [--json | --tui]
   awaken guide [--disk-size 512GB] [--profile FILE] [--save FILE] [--json | --tui]
   awaken provision --disk-size SIZE [--profile FILE] [--output NEW.raw --apply] [--json | --tui]
   awaken partition --disk-size SIZE [--table gpt|mbr] [--edit OP] [--output NEW.raw] [--tui | --json]
@@ -55,6 +57,9 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		}
 		fmt.Fprintln(out, "awaken", version)
 		return 0
+	}
+	if args[0] == "resume" || args[0] == "doctor" {
+		return reviewTarget(ctx, args[0], args[1:], out, stderr)
 	}
 	if args[0] == "cloud" {
 		return cloud(ctx, args[1:], out, stderr)

@@ -36,6 +36,9 @@ var views = []string{"Summary", "Target", "Archive", "Next steps"}
 
 func (s *screen) tabs() []string {
 	if s.action != "" {
+		if !s.applying {
+			return []string{"Read-only review"}
+		}
 		return []string{"Deployment review"}
 	}
 	if s.boot != nil {

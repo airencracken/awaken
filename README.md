@@ -13,6 +13,31 @@ Extracting a stage there would put the files on the wrong filesystem.
 Awaken compares the open directory with the kernel mount table and checks
 for nested filesystems before you proceed.
 
+## Pick up an interrupted installation
+
+From the live environment, mount the target as you normally would.
+These read-only checks also work on a Handbook installation.
+
+```sh
+awaken resume --target /mnt/gentoo
+awaken doctor --target /mnt/gentoo --json
+awaken doctor --target /mnt/gentoo --running --module-release 6.12.1-gentoo
+```
+
+Start with the first blocker. If a separate boot volume is missing,
+confirm its identity and mount it before copying anything. Rerun the check
+after each repair. Resume also checks profile, repository, and chroot
+mounts. Doctor checks the installation before reboot. Neither command
+executes target programs, writes files, or continues an installation.
+
+A single literal GRUB, Extlinux, or loader entry can reveal a missing image
+or a stale root UUID. Check alternative entries, firmware selection, encrypted
+storage, subvolumes, and login access yourself. A review item means some
+evidence is missing or ambiguous. Exit 0 can still include reviews.
+Exit 1 indicates a blocker or inspection error. Exit 2 indicates bad arguments.
+
+Use `--running` only on the destination machine. Select a release explicitly
+when several module trees exist. Use `--tui` instead of `--json` to browse.
 ## Start a guided installation
 
 On amd64 live media, run `awaken guide` before you partition. It asks about
