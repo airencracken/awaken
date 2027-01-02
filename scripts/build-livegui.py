@@ -19,6 +19,34 @@ import uuid
 WEEKLY = "13EBBDBEDE7A12775DFDB1BABB572E0E2D182910"
 REPOSITORY = "DCD05B71EAB94199527F44ACDB6B8C1F96D8BF6D"
 TOOLS = ("awaken", "arise", "maize")
+# openai/codex rust-v0.180.0, codex-package-x86_64-unknown-linux-musl.tar.zst
+CODEX_SHA256 = "dcc97abc0a36f577c9705f9906e3fdfb041561389dacf1e1ed18e3f09f0128a1"
+CODEX_WRAPPER = """#!/bin/sh
+cli=/run/initramfs/live/awaken/codex/bin/codex
+if [ ! -x "$cli" ]; then
+	echo 'Codex requires the normal live boot with the USB drive attached.' >&2
+	exit 1
+fi
+exec "$cli" "$@"
+"""
+CODEX_LAUNCHER = """[Desktop Entry]
+Type=Application
+Name=Codex CLI
+Comment=Start a new Codex session in the live desktop
+Exec=/usr/local/bin/codex
+Terminal=true
+Icon=utilities-terminal
+Categories=Development;
+"""
+CODEX_GUIDE = """
+Optional Codex CLI
+
+Connect to the internet first. Open Konsole as the live desktop user and
+run codex login, then codex. Use codex logout before leaving the session.
+Keep the USB attached. This is a new session without prior conversations.
+To start, ask Codex to read /opt/awaken/README.txt, identify the wireless
+adapter, and check connectivity without writing to the internal disk.
+"""
 LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=Awaken installation guide
@@ -111,6 +139,24 @@ def binary(src, dest):
 			raise ValueError(f"expected a standalone binary without an ELF interpreter: {src}")
 
 
+def add_codex(source, root):
+	# Never import a user's installation directory, configuration, or tokens.
+	# Verify a private copy before extracting the pinned distribution.
+	with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
+		archive = Path(tmp)/"codex.tar.zst"
+		copy_file(source, archive)
+		if digest(archive) != CODEX_SHA256:
+			raise ValueError("expected the official Codex 0.180.0 Linux x86_64 musl package (.tar.zst)")
+		pkg = root/"awaken/codex"
+		pkg.mkdir()
+		subprocess.run(["tar", "--no-same-owner", "--no-same-permissions", "-xf", archive, "-C", pkg],
+			check=True, env={k: v for k, v in os.environ.items() if k != "TAR_OPTIONS"})
+	wrapper = root/"updates/usr/local/bin/codex"
+	wrapper.write_text(CODEX_WRAPPER)
+	wrapper.chmod(0o755)
+	(root/"updates/usr/share/applications/codex.desktop").write_text(CODEX_LAUNCHER)
+
+
 def payload(args, root, keyring, base):
 	kit = root/"awaken"
 	kit.mkdir(parents=True)
@@ -135,9 +181,13 @@ def payload(args, root, keyring, base):
 	desktop = root/"updates/usr/share/applications/awaken-guide.desktop"
 	desktop.parent.mkdir(parents=True)
 	desktop.write_text(LAUNCHER)
-	(kit/"README.txt").write_text(GUIDE)
+	guide = GUIDE
+	if args.codex_package:
+		add_codex(args.codex_package, root)
+		guide += CODEX_GUIDE
+	(kit/"README.txt").write_text(guide)
 	(root/"updates/opt/awaken").mkdir(exist_ok=True, parents=True)
-	(root/"updates/opt/awaken/README.txt").write_text(GUIDE)
+	(root/"updates/opt/awaken/README.txt").write_text(guide)
 	(kit/"BASE.txt").write_text(f"{digest(base)}  {base.name}\n")
 	manifest = []
 	for item in sorted(root.rglob("*")):
@@ -232,6 +282,7 @@ def main():
 	parser.add_argument("--keys", type=Path, default=Path("/usr/share/openpgp-keys/gentoo-release.asc"))
 	parser.add_argument("--tools", type=Path, required=True, help="trusted static awaken, maize and arise binaries")
 	parser.add_argument("--helpers", type=Path, help="directory with static busybox, cryptsetup and lvm")
+	parser.add_argument("--codex-package", type=Path, help="optional pinned Codex CLI 0.180.0 Linux musl .tar.zst")
 	parser.add_argument("--stage3", type=Path, help="dated amd64 tar.xz with adjacent .asc")
 	parser.add_argument("--snapshot", type=Path, help="dated gentoo-YYYYMMDD.tar.xz with adjacent .gpgsig")
 	parser.add_argument("--binpkg", type=Path, action="append", default=[], help="trusted category/package/file.gpkg.tar")

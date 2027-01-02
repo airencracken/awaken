@@ -32,7 +32,7 @@ python3 scripts/build-livegui.py \
 sha256sum -c awaken-livegui-amd64.iso.sha256 || exit 1
 ~~~
 
-Add any of these options to the build command for offline use.
+Add any of these options to the build command.
 
 | Option | Input |
 | --- | --- |
@@ -40,6 +40,7 @@ Add any of these options to the build command for offline use.
 | --snapshot FILE | [gentoo-YYYYMMDD.tar.xz](https://distfiles.gentoo.org/snapshots/) with adjacent .gpgsig |
 | --helpers DIR | Static busybox, cryptsetup, and lvm under those names |
 | --binpkg FILE | Trusted category/package/name.gpkg.tar, repeatable |
+| --codex-package FILE | Optional [Codex CLI 0.180.0 Linux x86_64 musl package](https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.zst) |
 
 The script checks BIOS, GPT, and EFI boot metadata and reads the additions
 back from the finished image. The tested 20261231T001550Z release uses
@@ -47,6 +48,21 @@ dracut's live updates hook. The original kernel, initramfs, GRUB menu, and
 compressed root remain intact. The PC image omits Apple's HFS+ layout.
 There is no new Secure Boot signing. Boot-test new upstream releases
 before relying on them, since their live update mechanism can change.
+
+## Optional Codex CLI
+
+Use the full package archive linked above with GNU tar and zstd installed.
+The builder checks its pinned SHA-256 before extraction. No Codex account,
+configuration, or conversation history is copied from the build host.
+The executable and its helpers run from the boot medium. Use the normal
+live boot and leave the USB attached.
+
+Connect to the internet and launch **Codex CLI** from KDE as the live user,
+or run `codex login` followed by `codex` in Konsole. Start a fresh session
+and point it to `/opt/awaken/README.txt` for the local installation guide.
+Treat reports as private and review anything you share. Run `codex logout`
+and sign out of the browser before leaving the session. See the
+[Codex sign-in guide](https://developers.openai.com/codex/auth/).
 
 ## First boot
 

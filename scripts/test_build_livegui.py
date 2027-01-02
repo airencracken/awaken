@@ -26,7 +26,7 @@ class LiveKit(unittest.TestCase):
 		self.addCleanup(tmp.cleanup)
 		self.dir = Path(tmp.name)
 		self.args = SimpleNamespace(tools=self.dir, stage3=None, snapshot=None,
-			helpers=None, binpkg=[], output=self.dir/"kit.iso")
+			helpers=None, codex_package=None, binpkg=[], output=self.dir/"kit.iso")
 		for name in ("arise", "awaken", "maize"):
 			(self.dir/name).write_bytes(elf(1))
 		self.iso = self.dir/"base.iso"
@@ -40,12 +40,42 @@ class LiveKit(unittest.TestCase):
 		self.args.binpkg = [pkg]
 		tree = self.dir/"tree"
 		live["payload"](self.args, tree, None, self.iso)
+		self.assertFalse((tree/"awaken/codex").exists())
+		self.assertFalse((tree/"updates/usr/local/bin/codex").exists())
+		self.assertNotIn("Codex", (tree/"awaken/README.txt").read_text())
 		self.assertEqual((tree/"awaken/binpkgs/app-arch/lz4/lz4-1.gpkg.tar").read_bytes(), b"test")
 		self.assertFalse(list((tree/"updates").rglob("*.tar")))
 		self.assertIn("Exec=/usr/local/bin/awaken guide --tui",
 			(tree/"updates/usr/share/applications/awaken-guide.desktop").read_text())
 		for name in ("arise", "awaken", "maize"):
 			self.assertEqual((tree/"updates/usr/local/bin"/name).stat().st_mode & 0o777, 0o755)
+		subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=tree/"awaken", check=True)
+
+	def test_codex_rejects_unverified_input_before_extraction(self):
+		self.args.codex_package = self.iso
+		with patch("subprocess.run") as run, self.assertRaisesRegex(ValueError, "official Codex"):
+			live["payload"](self.args, self.dir/"tree", None, self.iso)
+		run.assert_not_called()
+
+	def test_codex_stays_on_media_and_excludes_adjacent_secrets(self):
+		pkg = self.dir/"release"
+		(pkg/"bin").mkdir(parents=True)
+		(pkg/"bin/codex").write_bytes(elf(1))
+		(pkg/"bin/codex").chmod(0o755)
+		archive = self.dir/"package.tar"
+		subprocess.run(["tar", "-cf", archive, "-C", pkg, "bin"], check=True)
+		(self.dir/"auth.json").write_text("do not copy")
+		self.args.codex_package = archive
+		tree = self.dir/"tree"
+		with patch.dict(live["add_codex"].__globals__, CODEX_SHA256=live["digest"](archive)):
+			live["payload"](self.args, tree, None, self.iso)
+		self.assertFalse(list(tree.rglob("auth.json")))
+		self.assertEqual((tree/"awaken/codex/bin/codex").read_bytes(), elf(1))
+		wrapper = tree/"updates/usr/local/bin/codex"
+		self.assertIn("/run/initramfs/live/awaken/codex/bin/codex", wrapper.read_text())
+		self.assertEqual(wrapper.stat().st_mode & 0o777, 0o755)
+		self.assertIn("Exec=/usr/local/bin/codex", (tree/"updates/usr/share/applications/codex.desktop").read_text())
+		self.assertIn("codex logout", (tree/"updates/opt/awaken/README.txt").read_text())
 		subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=tree/"awaken", check=True)
 
 	def test_wrong_architecture_dynamic_and_symlink_rejected(self):
