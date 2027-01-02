@@ -29,7 +29,7 @@ func TestCLI(t *testing.T) {
 	call(0, "--help")
 	for _, opt := range []string{"--version", "version"} {
 		call(0, opt)
-		if out.String() != "awaken 0.1.0\n" || stderr.Len() != 0 {
+		if out.String() != "awaken 0.2.0\n" || stderr.Len() != 0 {
 			t.Fatal(out.String(), stderr.String())
 		}
 		call(2, opt, "plan")

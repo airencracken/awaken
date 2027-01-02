@@ -26,7 +26,7 @@ class LiveKit(unittest.TestCase):
 		self.addCleanup(tmp.cleanup)
 		self.dir = Path(tmp.name)
 		self.args = SimpleNamespace(tools=self.dir, stage3=None, snapshot=None,
-			helpers=None, codex_package=None, binpkg=[], output=self.dir/"kit.iso")
+			helpers=None, codex_package=None, **dict.fromkeys(live["AGENTS"]), binpkg=[], output=self.dir/"kit.iso")
 		for name in ("arise", "awaken", "maize"):
 			(self.dir/name).write_bytes(elf(1))
 		self.iso = self.dir/"base.iso"
@@ -50,6 +50,28 @@ class LiveKit(unittest.TestCase):
 		for name in ("arise", "awaken", "maize"):
 			self.assertEqual((tree/"updates/usr/local/bin"/name).stat().st_mode & 0o777, 0o755)
 		subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=tree/"awaken", check=True)
+
+	def test_agent_inputs_are_independent_and_pinned(self):
+		(self.dir/"credentials.json").write_text("private")
+		for name, (title, version, _) in live["AGENTS"].items():
+			with self.subTest(name=name):
+				setattr(self.args, name, self.iso)
+				with self.assertRaisesRegex(ValueError, title):
+					live["payload"](self.args, self.dir/("bad-"+name), None, self.iso)
+				tree = self.dir/name
+				with patch.dict(live["AGENTS"], {name: (title, version, live["digest"](self.iso))}):
+					live["payload"](self.args, tree, None, self.iso)
+				self.assertEqual(list((tree/"awaken/bin").iterdir()), [tree/"awaken/bin"/name])
+				self.assertEqual((tree/"awaken/bin"/name).stat().st_mode & 0o777, 0o755)
+				self.assertFalse(list(tree.rglob("credentials.json")))
+				wrapper = (tree/"updates/usr/local/bin"/name).read_text()
+				self.assertIn("/run/initramfs/live/awaken/bin/"+name, wrapper)
+				self.assertIn('exec "$cli" "$@"', wrapper)
+				desktop = (tree/"updates/usr/share/applications"/(name+".desktop")).read_text()
+				self.assertIn("Exec=/usr/local/bin/"+name, desktop)
+				self.assertIn(title, (tree/"awaken/README.txt").read_text())
+				subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=tree/"awaken", check=True)
+				setattr(self.args, name, None)
 
 	def test_codex_rejects_unverified_input_before_extraction(self):
 		self.args.codex_package = self.iso

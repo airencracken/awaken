@@ -41,6 +41,10 @@ Add any of these options to the build command.
 | --helpers DIR | Static busybox, cryptsetup, and lvm under those names |
 | --binpkg FILE | Trusted category/package/name.gpkg.tar, repeatable |
 | --codex-package FILE | Optional [Codex CLI 0.180.0 Linux x86_64 musl package](https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-package-x86_64-unknown-linux-musl.tar.zst) |
+| --claude FILE | [Claude Code 2.1.358](https://downloads.claude.ai/claude-code-releases/2.1.358/linux-x64/claude) executable |
+| --opencode FILE | Extract `opencode` from [OpenCode 2.7.0](https://github.com/anomalyco/opencode/releases/download/v2.7.0/opencode-linux-x64.tar.gz) |
+| --grok FILE | [Grok Build 2.0.31](https://x.ai/cli/unified/agent-host-2.0.31-linux-x86_64) executable |
+| --agy FILE | Extract `antigravity` from [Google Antigravity CLI 1.6.7](https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.7-6098544143237120/linux-x64/cli_linux_x64.tar.gz) |
 
 The script checks BIOS, GPT, and EFI boot metadata and reads the additions
 back from the finished image. The tested 20261231T001550Z release uses
@@ -49,7 +53,22 @@ compressed root remain intact. The PC image omits Apple's HFS+ layout.
 There is no new Secure Boot signing. Boot-test new upstream releases
 before relying on them, since their live update mechanism can change.
 
-## Optional Codex CLI
+## Optional terminal assistants
+
+Each assistant is opt-in. For a personal kit, supply only the downloads
+you want. For example, append `--claude ./claude --opencode ./opencode
+--grok ./agent-host-2.0.31-linux-x86_64 --agy ./antigravity` to the build
+command. The builder checks the SHA-256 of each executable and rejects
+other versions. No installer runs during the build.
+
+Use the normal live boot, keep the drive attached, and open a launcher
+in KDE or run `claude`, `opencode`, `grok`, or `agy` in Konsole. Check
+`--version` offline. Connect and sign in as the live desktop user when
+you need a session. Review files and requests before sharing or approving
+changes. Keep passphrases and recovery keys private. Sign out before
+leaving. Check each vendor's terms before sharing a customized image.
+
+### Codex CLI
 
 Use the full package archive linked above with GNU tar and zstd installed.
 The builder checks its pinned SHA-256 before extraction. No Codex account,

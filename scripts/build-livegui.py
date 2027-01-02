@@ -21,19 +21,26 @@ REPOSITORY = "DCD05B71EAB94199527F44ACDB6B8C1F96D8BF6D"
 TOOLS = ("awaken", "arise", "maize")
 # openai/codex rust-v0.180.0, codex-package-x86_64-unknown-linux-musl.tar.zst
 CODEX_SHA256 = "dcc97abc0a36f577c9705f9906e3fdfb041561389dacf1e1ed18e3f09f0128a1"
-CODEX_WRAPPER = """#!/bin/sh
-cli=/run/initramfs/live/awaken/codex/bin/codex
+# Explicit, pinned Linux x86_64 executables. Only the named file is copied.
+AGENTS = {
+	"claude": ("Claude Code", "2.1.358", "b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5"),
+	"opencode": ("OpenCode", "2.7.0", "bf3ddd8cf109662af4653847461b6e557dc3cf5b1595af72bfea8dbc837f9f6a"),
+	"grok": ("Grok Build", "2.0.31", "096dcc26c625c745dc045761b5ca3025c2c95b954f049af1de4b4af6ec6287fc"),
+	"agy": ("Google Antigravity CLI", "1.6.7", "aecc6f5f38c7b8176a3b8ce4e5bf43f400a07a23d81cd892cb24cfcf73ab2eb6"),
+}
+WRAPPER = """#!/bin/sh
+cli=/run/initramfs/live/awaken/{path}
 if [ ! -x "$cli" ]; then
-	echo 'Codex requires the normal live boot with the USB drive attached.' >&2
+	echo '{title} requires the normal live boot with the USB drive attached.' >&2
 	exit 1
 fi
 exec "$cli" "$@"
 """
-CODEX_LAUNCHER = """[Desktop Entry]
+AGENT_LAUNCHER = """[Desktop Entry]
 Type=Application
-Name=Codex CLI
-Comment=Start a new Codex session in the live desktop
-Exec=/usr/local/bin/codex
+Name={title}
+Comment=Start a new {title} session in the live desktop
+Exec=/usr/local/bin/{name}
 Terminal=true
 Icon=utilities-terminal
 Categories=Development;
@@ -151,10 +158,41 @@ def add_codex(source, root):
 		pkg.mkdir()
 		subprocess.run(["tar", "--no-same-owner", "--no-same-permissions", "-xf", archive, "-C", pkg],
 			check=True, env={k: v for k, v in os.environ.items() if k != "TAR_OPTIONS"})
-	wrapper = root/"updates/usr/local/bin/codex"
-	wrapper.write_text(CODEX_WRAPPER)
+	launcher(root, "codex", "Codex CLI", "codex/bin/codex")
+
+
+def launcher(root, name, title, path):
+	wrapper = root/"updates/usr/local/bin"/name
+	wrapper.write_text(WRAPPER.format(title=title, path=path))
 	wrapper.chmod(0o755)
-	(root/"updates/usr/share/applications/codex.desktop").write_text(CODEX_LAUNCHER)
+	desktop = root/"updates/usr/share/applications"/(name+".desktop")
+	desktop.write_text(AGENT_LAUNCHER.format(title=title, name=name))
+
+
+def add_agents(args, root):
+	lines = []
+	for name, (title, version, checksum) in AGENTS.items():
+		source = getattr(args, name)
+		if not source:
+			continue
+		path = "bin/"+name
+		dest = root/"awaken"/path
+		copy_file(source, dest)
+		if digest(dest) != checksum:
+			raise ValueError(f"expected the official {title} {version} Linux x86_64 executable")
+		dest.chmod(0o755)
+		launcher(root, name, title, path)
+		lines.append(f"  {name}  ({title} {version})")
+	if not lines:
+		return ""
+	return """
+Optional terminal assistants
+
+Keep the USB attached. Connect to the internet, then run a command
+as the live desktop user. Review what you share and sign out before
+leaving the session. Never share disk passphrases or recovery keys.
+
+""" + "\n".join(lines) + "\n"
 
 
 def payload(args, root, keyring, base):
@@ -181,7 +219,7 @@ def payload(args, root, keyring, base):
 	desktop = root/"updates/usr/share/applications/awaken-guide.desktop"
 	desktop.parent.mkdir(parents=True)
 	desktop.write_text(LAUNCHER)
-	guide = GUIDE
+	guide = GUIDE + add_agents(args, root)
 	if args.codex_package:
 		add_codex(args.codex_package, root)
 		guide += CODEX_GUIDE
@@ -283,6 +321,8 @@ def main():
 	parser.add_argument("--tools", type=Path, required=True, help="trusted static awaken, maize and arise binaries")
 	parser.add_argument("--helpers", type=Path, help="directory with static busybox, cryptsetup and lvm")
 	parser.add_argument("--codex-package", type=Path, help="optional pinned Codex CLI 0.180.0 Linux musl .tar.zst")
+	for name, (title, version, _) in AGENTS.items():
+		parser.add_argument("--"+name, type=Path, help=f"optional pinned {title} {version} Linux amd64 executable")
 	parser.add_argument("--stage3", type=Path, help="dated amd64 tar.xz with adjacent .asc")
 	parser.add_argument("--snapshot", type=Path, help="dated gentoo-YYYYMMDD.tar.xz with adjacent .gpgsig")
 	parser.add_argument("--binpkg", type=Path, action="append", default=[], help="trusted category/package/file.gpkg.tar")

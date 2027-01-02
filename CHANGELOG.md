@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.0
+
+- Inspect an interrupted installation with `awaken resume --target /mnt/gentoo`. Run `awaken doctor --target /mnt/gentoo` before rebooting. Both commands use Gentooling 0.14.0 and leave the mounted system unchanged.
+- Rehearse interrupted installations in a guest. Build a private live USB with the [LiveGUI kit](https://github.com/airencracken/awaken/blob/v0.2.0/scripts/livegui.md), offline archives, and optional terminal assistants. No assistant or account is included in the release binaries.
+
 ## v0.1.0
 
 - Restore stage3 ACLs and extended attributes with GNU tar in system

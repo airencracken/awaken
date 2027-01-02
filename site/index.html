@@ -20,7 +20,7 @@
 <main id="main">
 	<section class="wrap hero">
 		<div>
-			<span class="badge">Developer preview · v0.1.0</span>
+			<span class="badge">Developer preview · v0.2.0</span>
 			<h1>Bring Gentoo<br><em>to life.</em></h1>
 			<p>Choose storage, a kernel, and OpenRC or systemd. Rehearse the installation on a disposable disk image, or check a mounted destination before you restore a backup.</p>
 			<div class="actions"><a class="primary" href="#review">Try a plan <span aria-hidden="true">→</span></a><a href="#start">Start the guide</a></div>
@@ -52,11 +52,12 @@
 	<section id="start" class="wrap split">
 		<div>
 			<h2>Plan your first boot.</h2>
-			<p><a href="https://github.com/airencracken/awaken/releases/tag/v0.1.0">Download the Linux amd64 preview</a> or build with Go 1.26 or newer, Git, and Make. Start with the guided interview. Saving a profile leaves your disks untouched.</p>
-			<p>Try the storage preview for XFS on LVM inside LUKS. The example needs no root access or passphrase. To rehearse a complete UEFI boot, follow the <a href="https://github.com/airencracken/awaken/blob/v0.1.0/README.md#build-a-gentoo-system-image">system image guide</a>.</p>
+			<p>Interrupted installation? Mount the target, then run <code>awaken resume --target /mnt/gentoo</code>. Check again with <code>awaken doctor --target /mnt/gentoo</code> before rebooting. Both are read-only. See the <a href="https://github.com/airencracken/awaken/blob/v0.2.0/scripts/livegui.md">LiveGUI kit guide</a>.</p>
+			<p><a href="https://github.com/airencracken/awaken/releases/tag/v0.2.0">Download the Linux amd64 preview</a> or build with Go 1.26 or newer, Git, and Make. Start with the guided interview. Saving a profile leaves your disks untouched.</p>
+			<p>Try the storage preview for XFS on LVM inside LUKS. The example needs no root access or passphrase. To rehearse a complete UEFI boot, follow the <a href="https://github.com/airencracken/awaken/blob/v0.2.0/README.md#build-a-gentoo-system-image">system image guide</a>.</p>
 			<p>For a restore, mount the intended destination first and run <code>awaken plan --target /mnt/gentoo</code> to check for unexpected mounts.</p>
 		</div>
-		<div><pre><code>git clone --depth 1 --branch v0.1.0 https://github.com/airencracken/awaken.git
+		<div><pre><code>git clone --depth 1 --branch v0.2.0 https://github.com/airencracken/awaken.git
 cd awaken
 make build tui
 bin/awaken-tui guide --tui --save ./laptop.json</code></pre>
