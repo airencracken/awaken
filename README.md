@@ -40,6 +40,9 @@ Use `--running` only on the destination machine. Select a release explicitly
 when several module trees exist. Use `--tui` instead of `--json` to browse.
 ## Start a guided installation
 
+Build a [Gentoo LiveGUI USB image with the Awaken toolkit](scripts/livegui.md)
+for a live hardware check and an optional offline stage3.
+
 On amd64 live media, run `awaken guide` before you partition. It asks about
 the machine, storage, kernel, init system, networking, and first login. Each step links
 to the relevant [Gentoo Handbook](https://wiki.gentoo.org/wiki/Handbook:AMD64)
