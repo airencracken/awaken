@@ -373,6 +373,36 @@ sending input. A separate OpenRC fixture retained a named ACL, a default
 directory ACL, a user xattr, a hard link, mode, and numeric ownership
 after boot. These checks cover virtual hardware and wired networking.
 
+### Rehearse recovery before the first boot
+
+Add `--interrupt --maize ./maize` to the command above. Use static
+Awaken, Maize, Arise, BusyBox, cryptsetup, and LVM binaries, GNU cpio
+on the host, and a GRUB UEFI profile with DHCP and XFS on LVM inside
+LUKS2. Keep `--arise ./arise` even if you omit the repository, binary
+packages, and package requests. To reuse a staged boot tree for one
+run, replace the kernel build and repeat options with
+`--bundle ./bundle --kernel ./bundle/boot/awaken-*/linux`.
+Check that the installer kernel also has `CONFIG_XFS_POSIX_ACL=y`
+if stage3 extraction fails.
+
+The script provisions its own 8 GiB image. Four separate Maize rescue
+guests unlock it without networking.
+
+1. Withhold the initramfs, the fallback EFI loader, and the DHCP service link.
+2. Attach the disk read-only. Check that `awaken resume` catches the
+   unmounted boot partition. Mount both boot volumes and check the
+   remaining faults with Awaken, `arise doctor network`, and `maize compare`.
+3. Restore only the files the test moved. Confirm that Maize sees a
+   temporarily supplied firmware file and remove the fixture.
+4. Reopen the disk read-only and verify the repaired state. Boot the
+   installed system through UEFI and run the SSH checks above.
+
+Both encrypted configurations in the table passed this exercise under
+KVM. This simulates an incomplete installation after provisioning.
+It does not test a sudden power loss. VirtIO needs no external firmware,
+so the test adds a synthetic declaration in RAM. Real device firmware
+loading and recovery on physical hardware remain untested.
+
 ### Plan an encrypted laptop
 
 Try a layout before picking a real disk. The example assumes an empty

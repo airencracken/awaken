@@ -17,6 +17,7 @@ import time
 import uuid
 
 cloud = runpy.run_path(str(Path(__file__).with_name("rehearse-cloud.py")))
+interrupted = runpy.run_path(str(Path(__file__).with_name("interrupted.py")))
 
 
 def login(port, d, report):
@@ -168,6 +169,8 @@ def rehearse(args):
 			"--kernel", kernel, "--bundle", bundle, "--authorized-key", d/"login.pub", "--output", d/"disk.raw"]
 		for name in ("profile", "busybox", "stage3", "sha512", "bios", "rom_dir",
 				"cryptsetup", "lvm", "btrfs", "arise", "repository", "binpkgs", "qemu"):
+			if name == "arise" and args.interrupt and not args.package:
+				continue
 			if value := getattr(args, name):
 				cmd.extend(["--"+name.replace("_", "-"), value])
 		if args.kvm:
@@ -175,6 +178,8 @@ def rehearse(args):
 		for package in args.package:
 			cmd.extend(["--package", package])
 		preview = json.loads(subprocess.check_output(cmd))
+		if args.interrupt:
+			interrupted["settings"](preview["system"])
 		if preview["verified"] or (d/"disk.raw").exists():
 			raise RuntimeError("preview changed the target")
 		secret = ""
@@ -187,6 +192,8 @@ def rehearse(args):
 		result = json.loads(subprocess.check_output(cmd+["--apply"]))
 		if not result["verified"] or result["system"] != preview["system"]:
 			raise RuntimeError("verification or review mismatch")
+		if args.interrupt:
+			interrupted["rehearse"](args, d, kernel, bundle, result["system"])
 		print("Booting through UEFI and checking SSH login", flush=True)
 		boot(args, d, result["system"], secret)
 		system = result["system"]
@@ -208,8 +215,12 @@ def main(argv=None, run=rehearse):
 		parser.add_argument("--"+name)
 	parser.add_argument("--qemu", default="qemu-system-x86_64")
 	parser.add_argument("--kvm", action="store_true")
+	parser.add_argument("--interrupt", action="store_true", help="rehearse a broken LUKS-LVM XFS installation before first boot")
+	parser.add_argument("--maize", default="maize", help="static Maize for --interrupt")
 	parser.add_argument("--package", action="append", default=[])
 	args = parser.parse_args(argv)
+	if args.interrupt and not (args.arise and args.cryptsetup and args.lvm):
+		parser.error("--interrupt requires --arise, --cryptsetup, and --lvm")
 	if args.bundle and (not args.kernel or args.config or args.grub_dir or args.repeat != 1):
 		parser.error("use --bundle with --kernel for one run, or --kernel-tree and --config to rebuild")
 	if args.kernel_tree and not args.config:
